@@ -2,7 +2,7 @@
  * Runs the feature loop: the page sends triggers, an agent builds a feature in a worktree, the gates
  * judge it, and the page is told to reload once it is merged and built.
  *
- * node agents/daemon.ts [--every 6h] [--port 5174] [--config agents/config.json]
+ * node agents/daemon.ts [--agent omp] [--every 6h] [--port 5174] [--config agents/config.json]
  */
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -21,10 +21,13 @@ const { values: flags } = parseArgs({
     every: { type: "string" },
     port: { type: "string", default: "5174" },
     config: { type: "string", default: join(root, "agents/config.json") },
+    agent: { type: "string" },
   },
 });
 const every = flags.every && parseInterval(flags.every);
 const config = JSON.parse(await readFile(flags.config, "utf8")) as Config;
+config.agent = flags.agent ?? config.agent;
+if (!config.agents[config.agent]) throw new Error(`Unknown agent "${config.agent}": use ${Object.keys(config.agents).join(" or ")}.`);
 
 const pages = new Set<ServerResponse>();
 const finished: { id: string; event: string; outcome: Outcome }[] = [];

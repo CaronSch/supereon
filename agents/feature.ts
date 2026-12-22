@@ -7,17 +7,22 @@ import { exec, git, lines, must, tail } from "./gates/exec.ts";
 import type { Summary } from "./gates/run.ts";
 import { type Job, jobTime } from "./queue.ts";
 
+/** A coding agent that runs without anyone watching. */
+export interface Agent {
+  command: string;
+  /** `{root}`, `{runDir}` and `{sessionId}` are filled in. The prompt goes to standard input. */
+  args: string[];
+  /** Added on the first attempt. */
+  start: string[];
+  /** Added on retries. */
+  resume: string[];
+}
+
 export interface Config {
-  agent: {
-    command: string;
-    /** `{runDir}` and `{sessionId}` are filled in. The prompt goes to standard input. */
-    args: string[];
-    /** Added on the first attempt. */
-    start: string[];
-    /** Added on retries. */
-    resume: string[];
-    timeoutMinutes: number;
-  };
+  /** Which of the agents to use. */
+  agent: string;
+  agents: Record<string, Agent>;
+  timeoutMinutes: number;
   attempts: number;
   queueLimit: number;
   /** Runs that nobody asked for (observers, schedule) in any 24 hours. Backlog runs are free of it. */
@@ -94,11 +99,8 @@ export async function developFeature(root: string, config: Config, job: Job, run
     await git(root, "worktree", "add", "--quiet", "-b", branch, worktree, base);
     const here = { cwd: worktree, env, log: log("prepare") };
     await must("cargo", ["build", "--release", "--quiet", "-p", "sim-cli"], here);
-    // The small grid gains nothing from more threads.
-    const report = await must(join(env.CARGO_TARGET_DIR, "release/sim-cli"), reportArgs(job), {
-      ...here,
-      env: { ...env, RAYON_NUM_THREADS: "4" },
-    });
+    // The small grid is quickest on one thread.
+    const report = await must(join(env.CARGO_TARGET_DIR, "release/sim-cli"), ["--threads", "1", ...reportArgs(job)], here);
     await writeFile(join(runDir, "report.ndjson"), report);
     // `just check` type-checks the page against the wasm package.
     await must("bun", ["install", "--frozen-lockfile"], { ...here, cwd: join(worktree, "web") });
@@ -117,9 +119,10 @@ export async function developFeature(root: string, config: Config, job: Job, run
     if (attempt === config.attempts) throw new Failed(`No success after ${attempt} attempts. ${prompt}`);
     attempt++;
     progress({ phase: `agent, attempt ${attempt}` });
-    const { command, args, start, resume, timeoutMinutes } = config.agent;
+    const { command, args, start, resume } = config.agents[config.agent]!;
+    const { timeoutMinutes } = config;
     const filled = [...args, ...(attempt === 1 ? start : resume)].map((arg) =>
-      arg.replaceAll("{runDir}", runDir).replaceAll("{sessionId}", sessionId),
+      arg.replaceAll("{root}", root).replaceAll("{runDir}", runDir).replaceAll("{sessionId}", sessionId),
     );
     await writeFile(join(runDir, `prompt-${attempt}.md`), prompt);
     const result = await exec(command, filled, {
@@ -250,8 +253,8 @@ export async function developFeature(root: string, config: Config, job: Job, run
 
 function reportArgs(job: Job): string[] {
   const year = (job.metrics as { year?: unknown } | undefined)?.year;
-  // The small grid runs thousands of steps per second, so go as far as the player got, within reason.
-  const myr = Math.min(200, Math.max(50, typeof year === "number" ? Math.ceil(year / 1e6) : 0));
+  // Go as far as the player got, but not further than a minute or two of work.
+  const myr = Math.min(100, Math.max(50, typeof year === "number" ? Math.ceil(year / 1e6) : 0));
   return ["run", "--preset", job.preset, "--seed", String(job.seed), "--level", "3", "--myr", String(myr), "--every", String(myr / 10), "--json"];
 }
 

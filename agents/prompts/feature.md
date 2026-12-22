@@ -45,4 +45,5 @@ Pick ONE feature that answers the task and fits in a single session. Prefer a ch
 - Keep the simulation fast: losing more than a fifth of its steps per second fails the gates.
 - Life must survive 50 Myr on every preset, with a reasonable number of species.
 - Do not push, switch branches or change git history. Do not use the network, except for `cargo` fetching crates. The page gets no new packages.
+- Nobody can approve shell commands, so anything beyond the commands named here, plus `cargo`, `jq`, `git` and `node --test`, may be refused. Plain commands without pipes and redirections always work. Do not look for ways around a refusal.
 - Write small, plain code in the style of the code around it. No leftover options, stubs or debug output.

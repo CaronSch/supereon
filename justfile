@@ -22,9 +22,9 @@ dev:
     just wasm
     cd web && bun install --silent && bun run dev
 
-# Run the agent daemon on http://localhost:5174.
-daemon:
-    node agents/daemon.ts
+# Run the agent daemon on http://localhost:5174, with the coding agent "claude" or "omp".
+daemon agent="claude":
+    node agents/daemon.ts --agent {{agent}}
 
 # Run every gate on the current branch, compared with the commit it started from.
 gates base:
