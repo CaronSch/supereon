@@ -77,6 +77,8 @@ async function installWeb(options: typeof here): Promise<void> {
 
 async function buildWeb(options: typeof here): Promise<void> {
   await installWeb(options);
+  // Git ignores the package, so nobody would notice if it had been changed by hand.
+  await rm(join(options.cwd, "web/src/sim/pkg"), { recursive: true, force: true });
   await must("just", ["wasm"], options);
 }
 
