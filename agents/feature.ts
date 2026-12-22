@@ -1,0 +1,260 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { exec, git, lines, must, tail } from "./gates/exec.ts";
+import type { Summary } from "./gates/run.ts";
+import type { Job } from "./queue.ts";
+
+export interface Config {
+  agent: {
+    command: string;
+    /** `{runDir}` and `{sessionId}` are filled in. The prompt goes to standard input. */
+    args: string[];
+    /** Added on the first attempt. */
+    start: string[];
+    /** Added on retries. */
+    resume: string[];
+    timeoutMinutes: number;
+  };
+  attempts: number;
+  queueLimit: number;
+  /** Gates to run; null runs all of them. */
+  gates: string[] | null;
+}
+
+export interface Feature {
+  title: string;
+  summary: string;
+}
+
+export type Outcome =
+  | ({ kind: "merged" } & Feature)
+  /** The gates passed, but the main checkout could not take the merge. The branch is kept. */
+  | ({ kind: "blocked"; reason: string } & Feature)
+  | { kind: "failed"; reason: string };
+
+export type Progress = (
+  update: { phase: string } | { gate: string; ok: boolean; seconds: number; attempt: number },
+) => void;
+
+class Failed extends Error {}
+class Blocked extends Error {}
+
+const GATE_LINE = /^(pass|FAIL) (\S+) ([\d.]+)s/;
+
+/**
+ * The environment for agents and gates. The daemon may have been started from a plain shell without
+ * the tool directories, or from a terminal that puts its own `claude` wrapper first in the PATH and
+ * marks everything inside it as part of an existing session.
+ */
+export function toolEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const result = Object.fromEntries(
+    Object.entries(env).filter(([name]) => !name.startsWith("CMUX_") && name !== "CLAUDECODE" && name !== "CLAUDE_CODE_ENTRYPOINT"),
+  );
+  const own = (env.PATH ?? "").split(delimiter).filter((path) => path && !/cmux-cli-shims|cmux\.app/.test(path));
+  const usual = [".local/bin", ".cargo/bin", ".bun/bin"].map((path) => join(homedir(), path));
+  const path = [...own, ...usual, dirname(process.execPath), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
+  result.PATH = [...new Set(path)].join(delimiter);
+  return result;
+}
+
+/** One pass of the feature loop: worktree, agent, gates, merge, build. Never throws. */
+export async function developFeature(root: string, config: Config, job: Job, runDir: string, progress: Progress): Promise<Outcome> {
+  const branch = `agent/${job.id}`;
+  const worktree = join(root, ".worktrees", job.id);
+  // Agents and gates share one build cache; the main checkout keeps its own.
+  const env = { ...toolEnv(process.env), CARGO_TARGET_DIR: join(root, ".worktrees/target"), GIT_EDITOR: "true" };
+  const log = (name: string) => join(runDir, `${name}.log`);
+  let base = await git(root, "rev-parse", "HEAD");
+  let attempt = 0;
+  let feature: Feature | null = null;
+
+  async function prepare(): Promise<string> {
+    progress({ phase: "preparing" });
+    await writeFile(join(runDir, "trigger.json"), JSON.stringify(job, null, 2));
+    await git(root, "worktree", "add", "--quiet", "-b", branch, worktree, base);
+    const here = { cwd: worktree, env, log: log("prepare") };
+    await must("cargo", ["build", "--release", "--quiet", "-p", "sim-cli"], here);
+    // The small grid gains nothing from more threads.
+    const report = await must(join(env.CARGO_TARGET_DIR, "release/sim-cli"), reportArgs(job), {
+      ...here,
+      env: { ...env, RAYON_NUM_THREADS: "4" },
+    });
+    await writeFile(join(runDir, "report.ndjson"), report);
+    // `just check` type-checks the page against the wasm package.
+    if (existsSync(join(worktree, "web/package.json"))) {
+      await must("bun", ["install", "--frozen-lockfile"], { ...here, cwd: join(worktree, "web") });
+      await must("just", ["wasm"], here);
+    }
+    const template = await readFile(join(root, "agents/prompts/feature.md"), "utf8");
+    const task = job.item
+      ? `Build the backlog item "${job.item}" from docs/BACKLOG.md.`
+      : job.event === "schedule"
+        ? "This is a scheduled run. Pick the backlog item, or an idea of your own, that the report calls for most."
+        : `An observer in the simulation raised "${job.event}". Pick one feature that answers it.`;
+    return template.replaceAll("{task}", task).replaceAll("{runDir}", runDir);
+  }
+
+  const sessionId = randomUUID();
+  async function runAgent(prompt: string): Promise<void> {
+    if (attempt === config.attempts) throw new Failed(`No success after ${attempt} attempts. ${prompt}`);
+    attempt++;
+    progress({ phase: `agent, attempt ${attempt}` });
+    const { command, args, start, resume, timeoutMinutes } = config.agent;
+    const filled = [...args, ...(attempt === 1 ? start : resume)].map((arg) =>
+      arg.replaceAll("{runDir}", runDir).replaceAll("{sessionId}", sessionId),
+    );
+    await writeFile(join(runDir, `prompt-${attempt}.md`), prompt);
+    const result = await exec(command, filled, {
+      cwd: worktree,
+      env,
+      input: prompt,
+      timeoutMs: timeoutMinutes * 60_000,
+      log: log(`agent-${attempt}`),
+    });
+    if (result.timedOut) throw new Failed(`The agent was stopped after ${timeoutMinutes} minutes.`);
+    if (result.code !== 0) throw new Failed(`The agent exited with ${result.code}.\n${tail(result.output, 5)}`);
+  }
+
+  /** Runs the gates on the worktree. Resolves to null, or to what the agent should fix. */
+  async function runGates(): Promise<string | null> {
+    progress({ phase: `gates, attempt ${attempt}` });
+    const args = [join(root, "agents/gates/run.ts"), "--base", base, "--repo", worktree];
+    if (config.gates) args.push("--only", config.gates.join(","));
+    const result = await exec(process.execPath, args, {
+      cwd: worktree,
+      env,
+      log: log(`gates-${attempt}`),
+      onLine: (line) => {
+        const match = GATE_LINE.exec(line);
+        if (match) progress({ gate: match[2]!, ok: match[1] === "pass", seconds: Number(match[3]), attempt });
+      },
+    });
+    if (result.code === 0) return null;
+    const last = lines(result.stdout).at(-1);
+    if (!last?.startsWith("{")) throw new Failed(`The gates did not finish.\n${tail(result.output)}`);
+    const failures = (JSON.parse(last) as Summary).gates.filter((gate) => !gate.ok);
+    const report = failures.map((gate) => `Gate "${gate.name}" failed:\n${gate.detail}`).join("\n\n");
+    if (!failures.some((gate) => gate.badHistory)) {
+      return `${report}\n\nFix this with further commits. Do not change your acceptance check.`;
+    }
+    await git(worktree, "reset", "--quiet", "--mixed", base);
+    return `${report}\n\nYour commits have been undone; your changes are still in the files. Fix the problem (\`git restore <path>\` brings back a file you should not have changed), then commit again: first the acceptance check alone, then the rest.`;
+  }
+
+  async function readFeature(): Promise<Feature | null> {
+    const text = await readFile(join(runDir, "feature.json"), "utf8").catch(() => "null");
+    try {
+      const { title, summary } = JSON.parse(text) as Partial<Feature>;
+      if (typeof title === "string" && title && typeof summary === "string" && summary) return { title, summary };
+    } catch {
+      // Not JSON, or null: the agent is told below.
+    }
+    return null;
+  }
+
+  /** Gates and retries until the branch is good. */
+  async function untilGood(): Promise<Feature> {
+    for (;;) {
+      const problem = await runGates();
+      feature = await readFeature();
+      if (!problem && feature) return feature;
+      const missing = feature ? null : `${join(runDir, "feature.json")} must hold {"title": "...", "summary": "..."}.`;
+      await runAgent([problem, missing].filter(Boolean).join("\n\n"));
+    }
+  }
+
+  /** Moves the branch onto the main checkout's newest commit. False when it was there already. */
+  async function rebase(target: string): Promise<boolean> {
+    const head = await git(root, "rev-parse", "HEAD");
+    if ((await git(root, "rev-parse", "--abbrev-ref", "HEAD")) !== target) {
+      throw new Blocked(`The main checkout is no longer on ${target}.`);
+    }
+    if (head === base) return false;
+    progress({ phase: "rebasing" });
+    for (;;) {
+      const result = await exec("git", ["rebase", head], { cwd: worktree, env, log: log("rebase") });
+      if (result.code === 0) break;
+      await exec("git", ["rebase", "--abort"], { cwd: worktree, env });
+      await runAgent(
+        `${target} has moved on and your branch conflicts with it. Run \`git rebase ${head}\`, resolve the conflicts, \`git add\` the files and run \`git rebase --continue\`.\n\n${tail(result.output)}`,
+      );
+    }
+    base = head;
+    return true;
+  }
+
+  async function merge(target: string): Promise<Feature> {
+    let good = await untilGood();
+    while (await rebase(target)) good = await untilGood();
+    progress({ phase: "merging" });
+    const changed = lines(await git(worktree, "diff", "--name-only", "--no-renames", base, "HEAD"));
+    const dirty = new Set(lines(await git(root, "diff", "--name-only", "--no-renames", "HEAD")));
+    const both = changed.filter((path) => dirty.has(path));
+    if (both.length > 0) {
+      throw new Blocked(`The main checkout has uncommitted changes to ${both.join(", ")}.`);
+    }
+    // The branch sits on top of the target, so what gets merged is exactly what the gates saw.
+    const result = await exec("git", ["merge", "--ff-only", branch], { cwd: root, log: log("merge") });
+    if (result.code !== 0) throw new Blocked(tail(result.output, 10));
+
+    progress({ phase: "building" });
+    // The main checkout builds in its own target directory.
+    const main = { cwd: root, env: toolEnv(process.env), log: log("build") };
+    try {
+      if (changed.includes("web/bun.lock")) await must("bun", ["install", "--frozen-lockfile"], { ...main, cwd: join(root, "web") });
+      await must("just", ["wasm"], main);
+    } catch (error) {
+      throw new Failed(`Merged, but the build in the main checkout failed: ${(error as Error).message}`);
+    }
+    return good;
+  }
+
+  let outcome: Outcome;
+  try {
+    const target = await git(root, "symbolic-ref", "--short", "HEAD");
+    const prompt = await prepare();
+    await runAgent(prompt);
+    outcome = { kind: "merged", ...(await merge(target)) };
+  } catch (error) {
+    const reason = (error as Error).message;
+    outcome =
+      error instanceof Blocked && feature
+        ? { kind: "blocked", ...(feature as Feature), reason: `${reason} Merge ${branch} by hand.` }
+        : { kind: "failed", reason };
+  }
+  await cleanUp(root, worktree, branch);
+  return outcome;
+}
+
+function reportArgs(job: Job): string[] {
+  const year = (job.metrics as { year?: unknown } | undefined)?.year;
+  // The small grid runs thousands of steps per second, so go as far as the player got, within reason.
+  const myr = Math.min(200, Math.max(50, typeof year === "number" ? Math.ceil(year / 1e6) : 0));
+  return ["run", "--preset", job.preset, "--seed", String(job.seed), "--level", "3", "--myr", String(myr), "--every", String(myr / 10), "--json"];
+}
+
+/** Removes the worktree, and the branch unless it holds commits that are not merged. */
+async function cleanUp(root: string, worktree: string, branch: string): Promise<void> {
+  await exec("git", ["worktree", "remove", "--force", worktree], { cwd: root });
+  await exec("git", ["merge-base", "--is-ancestor", branch, "HEAD"], { cwd: root }).then(async (merged) => {
+    if (merged.code === 0) await exec("git", ["branch", "--quiet", "-D", branch], { cwd: root });
+  });
+}
+
+/** Worktrees of a daemon that was killed in the middle of a run. */
+export async function removeLeftovers(root: string): Promise<void> {
+  const entries = (await git(root, "worktree", "list", "--porcelain")).split("\n\n");
+  for (const entry of entries) {
+    const match = /^worktree (.+)\n(?:.*\n)*branch refs\/heads\/(agent\/.+)$/m.exec(entry);
+    if (match && match[1]!.startsWith(join(root, ".worktrees/"))) await cleanUp(root, match[1]!, match[2]!);
+  }
+}
+
+export async function makeRunDir(root: string, id: string): Promise<string> {
+  const path = join(root, ".agent-runs", id);
+  await mkdir(path, { recursive: true });
+  return path;
+}

@@ -1,0 +1,8 @@
+{
+  "protected": ["agents/", "clippy.toml", "rust-toolchain.toml", "web/playwright.config.ts"],
+  "addOnly": ["web/e2e/"],
+  "acceptanceTimeoutSeconds": 120,
+  "gateTimeoutMinutes": 10,
+  "speed": { "minShareOfBase": 0.8, "minStepsPerSecond": 60 },
+  "life": { "minLivingSpecies": 5, "maxLivingSpecies": 5000, "minOccupied": 0.05 }
+}

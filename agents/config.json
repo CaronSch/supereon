@@ -1,0 +1,41 @@
+{
+  "agent": {
+    "command": "claude",
+    "args": [
+      "-p",
+      "--output-format", "stream-json",
+      "--verbose",
+      "--permission-mode", "acceptEdits",
+      "--permission-prompts", "none",
+      "--strict-mcp-config",
+      "--add-dir", "{runDir}",
+      "--allowedTools",
+      "Read(~/.cargo/**)",
+      "Bash(cargo *)",
+      "Bash(just check)",
+      "Bash(just wasm)",
+      "Bash(bash agents/acceptance/*)",
+      "Bash(bun install *)",
+      "Bash(bun run *)",
+      "Bash(bun test *)",
+      "Bash(bunx playwright test *)",
+      "Bash(node --test *)",
+      "Bash(jq *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git status *)",
+      "Bash(git restore *)",
+      "Bash(git rebase *)",
+      "--disallowedTools", "WebFetch", "WebSearch"
+    ],
+    "start": ["--session-id", "{sessionId}"],
+    "resume": ["--resume", "{sessionId}"],
+    "timeoutMinutes": 45
+  },
+  "attempts": 3,
+  "queueLimit": 5,
+  "gates": null
+}
