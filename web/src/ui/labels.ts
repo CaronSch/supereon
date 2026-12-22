@@ -31,7 +31,7 @@ export const MEDIUM_NAMES: Record<Medium, string> = {
 };
 
 export const MEDIUM_PHRASES: Record<Medium, string> = {
-  [Medium.Water]: "in the sea",
+  [Medium.Water]: "in water",
   [Medium.Land]: "on land",
   [Medium.Air]: "in the air",
 };

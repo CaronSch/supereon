@@ -45,8 +45,9 @@ const PREY_HALF: f32 = 0.12;
 /// Strength of competition between predators for the same prey.
 const PREY_SHARING: f32 = 1.0;
 
-/// A population dies out locally below this energy use, in kg C/m²/yr.
-const MIN_FLOW: f32 = 8e-4;
+/// A population dies out locally when its yearly energy use falls below this share of the best
+/// possible production.
+const MIN_FLOW: f32 = 4e-4;
 /// Share of the parent's biomass that founds a species with a new way of life.
 const FOUNDER_SHARE: f32 = 0.02;
 
@@ -87,6 +88,8 @@ pub struct Conditions {
     spectrum: [f32; RESOURCES],
     prey_half2: [f32; 2 * BINS],
     turnover: [f32; 2 * BINS],
+    /// [`MIN_FLOW`] in kg C/m²/yr.
+    min_flow: f32,
 }
 
 /// Largest log10 mass of a single-celled body.
@@ -153,6 +156,7 @@ impl Conditions {
             spectrum,
             prey_half2,
             turnover,
+            min_flow: MIN_FLOW * life.productivity,
         }
     }
 
@@ -395,14 +399,14 @@ pub fn step_cell(
         if web.growth(&r, settler.energy) <= 1.0 {
             continue;
         }
-        settler.biomass = max(from.emigrants[slot], 2.0 * MIN_FLOW / r.upkeep);
+        settler.biomass = max(from.emigrants[slot], 2.0 * world.min_flow / r.upkeep);
         settle(out, &mut rate_of, from.species[slot], settler, r);
     }
 
     // Local extinctions.
     let mut i = 0;
     while i < out.len() {
-        if out.slots[i].biomass * rate_of[i].upkeep < MIN_FLOW {
+        if out.slots[i].biomass * rate_of[i].upkeep < world.min_flow {
             rate_of[i] = rate_of[out.len() - 1];
             out.remove(i);
         } else {
@@ -577,7 +581,7 @@ fn mutate(
         let species = out.species[parent];
         if new_way_of_life {
             let share = out.slots[parent].biomass * FOUNDER_SHARE;
-            mutant.biomass = max(share, 2.0 * MIN_FLOW / r.upkeep);
+            mutant.biomass = max(share, 2.0 * ctx.conditions.min_flow / r.upkeep);
             // Names are handed out by slot, so slots must not move while any are waiting.
             if species != UNNAMED && out.len() < SLOTS {
                 out.slots[parent].biomass -= share;

@@ -158,7 +158,7 @@ export interface CellDetail {
   temperature: number;
   precipitation: number;
   biome: Biome;
-  /** Fraction of the preset star's zenith light that reaches the cell on average. */
+  /** Yearly mean light relative to the mean on Earth; above 1 near the equator. */
   light: number;
   /** Sorted by biomass, largest first. */
   populations: Population[];
