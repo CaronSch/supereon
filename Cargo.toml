@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = ["crates/sim-core", "crates/sim-cli", "crates/sim-wasm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+libm = { version = "0.2.16", default-features = false }
+rand_chacha = { version = "0.10.1", default-features = false }
+rayon = "1.12.0"
+serde = { version = "1.0.230", features = ["derive"] }
+# Snapshots must restore every number exactly.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sim-core = { path = "crates/sim-core" }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+disallowed_methods = "deny"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+# Tests step whole worlds, so they need optimised code.
+[profile.dev]
+opt-level = 2
+debug = "line-tables-only"

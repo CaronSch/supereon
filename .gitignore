@@ -1,0 +1,9 @@
+/target
+/.worktrees
+/.agent-runs
+node_modules
+/web/dist
+/web/src/sim/pkg
+/web/test-results
+/web/playwright-report
+.DS_Store

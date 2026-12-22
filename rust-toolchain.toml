@@ -1,0 +1,5 @@
+# Nightly because threaded wasm needs `-Z build-std` with atomics.
+[toolchain]
+channel = "nightly-2026-10-20"
+components = ["rust-src", "clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]

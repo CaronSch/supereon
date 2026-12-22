@@ -1,0 +1,64 @@
+{
+  "id": "ocean-world",
+  "name": "Super-Earth ocean world",
+  "description": "A heavy planet drowned in a deep ocean, with only scattered islands. Almost everything that lives here swims.",
+  "star": { "temperatureK": 5200, "flux": 1300, "usableLight": 0.95 },
+  "orbit": {
+    "tidallyLocked": false,
+    "obliquityDeg": 15,
+    "obliquitySwingDeg": 1.0,
+    "obliquityPeriodKyr": 50,
+    "fluxSwing": 0.004,
+    "fluxPeriodKyr": 120
+  },
+  "planet": {
+    "gravity": 1.6,
+    "radiusKm": 9500,
+    "liquidFraction": 0.985,
+    "reliefM": 9000,
+    "heatTransport": 0.9,
+    "albedo": 0.3,
+    "iceAlbedo": 0.55
+  },
+  "solvent": { "name": "water", "freezeK": 273.15, "boilK": 373.15, "rain": 1.0 },
+  "gases": {
+    "oxidant": { "name": "O₂", "bar": 0.15 },
+    "carbon": { "name": "CO₂", "bar": 0.0008, "opacity": 0.13, "opacityBar": 1e-6 },
+    "reduced": { "name": "CH₄", "bar": 1e-6, "opacity": 0.05, "opacityBar": 1e-7 },
+    "backgroundOpacity": 0.05
+  },
+  "geology": {
+    "volcanicCarbon": 0.08,
+    "volcanicReductant": 0.05,
+    "oxidativeWeathering": 0.08,
+    "oxidantReferenceBar": 0.21,
+    "silicateWeathering": 0.08,
+    "carbonReferenceBar": 0.0008,
+    "carbonBuffer": 80,
+    "burial": 0.002,
+    "reducedLifetimeYr": 10000,
+    "reducedBurning": 0.5,
+    "chemicalEnergy": 0.02
+  },
+  "life": {
+    "activationEv": 0.65,
+    "referenceK": 288,
+    "productivity": 2.0,
+    "multicellularOxidant": 0.008,
+    "landOxidant": 0.02,
+    "flightOxidant": 0.08,
+    "chemicalGases": [0, 0, 0.05],
+    "pathways": [
+      { "energy": 0, "chance": 2e-6 },
+      { "energy": 1, "chance": 2e-6 },
+      { "energy": 2, "chance": 1e-7 },
+      { "energy": 3, "chance": 5e-6 }
+    ],
+    "mediumShift": 5e-6,
+    "founders": [
+      { "energy": 0, "medium": 0, "logMass": -15 },
+      { "energy": 2, "medium": 0, "logMass": -14 },
+      { "energy": 3, "medium": 0, "logMass": -12 }
+    ]
+  }
+}

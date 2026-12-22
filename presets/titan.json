@@ -1,0 +1,58 @@
+{
+  "id": "titan",
+  "name": "Titan-like methane world",
+  "description": "Seas of liquid methane under an orange haze. Life would have to run on hydrogen and acetylene, far slower than ours. Highly speculative.",
+  "star": { "temperatureK": 5772, "flux": 15, "usableLight": 1.0 },
+  "orbit": {
+    "tidallyLocked": false,
+    "obliquityDeg": 26.7,
+    "obliquitySwingDeg": 0.5,
+    "obliquityPeriodKyr": 45,
+    "fluxSwing": 0.01,
+    "fluxPeriodKyr": 60
+  },
+  "planet": {
+    "gravity": 0.14,
+    "radiusKm": 2575,
+    "liquidFraction": 0.35,
+    "reliefM": 800,
+    "heatTransport": 0.4,
+    "albedo": 0.25,
+    "iceAlbedo": 0.3
+  },
+  "solvent": { "name": "methane", "freezeK": 88, "boilK": 112, "rain": 0.05 },
+  "gases": {
+    "oxidant": { "name": "H₂", "bar": 0.0015, "opacity": 0.05, "opacityBar": 1e-4 },
+    "carbon": { "name": "C₂H₂", "bar": 0.003 },
+    "reduced": { "name": "CH₄", "bar": 0.07, "opacity": 0.1, "opacityBar": 0.01 },
+    "backgroundOpacity": 0.5
+  },
+  "geology": {
+    "volcanicCarbon": 0.02,
+    "volcanicReductant": 0,
+    "oxidantSource": 0.06,
+    "oxidativeWeathering": 0.03,
+    "oxidantReferenceBar": 0.0015,
+    "silicateWeathering": 0.02,
+    "carbonReferenceBar": 0.003,
+    "carbonBuffer": 5,
+    "burial": 0.0005,
+    "reducedLifetimeYr": 3e7,
+    "chemicalEnergy": 0.08
+  },
+  "life": {
+    "activationEv": 0.08,
+    "referenceK": 94,
+    "productivity": 0.05,
+    "multicellularOxidant": 0.001,
+    "landOxidant": 0.0005,
+    "flightOxidant": 0.005,
+    "chemicalGases": [-0.002, -0.001, 0.003],
+    "pathways": [
+      { "energy": 0, "chance": 2e-6 },
+      { "energy": 3, "chance": 5e-6 }
+    ],
+    "mediumShift": 5e-6,
+    "founders": [{ "energy": 0, "medium": 0, "logMass": -14 }]
+  }
+}

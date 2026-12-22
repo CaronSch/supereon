@@ -1,0 +1,61 @@
+{
+  "id": "tidally-locked",
+  "name": "Tidally locked world",
+  "description": "One side always faces a dim red star. Life crowds into the twilight band between permanent noon and endless night.",
+  "star": { "temperatureK": 3000, "flux": 980, "usableLight": 0.55 },
+  "orbit": {
+    "tidallyLocked": true,
+    "fluxSwing": 0.006,
+    "fluxPeriodKyr": 60
+  },
+  "planet": {
+    "gravity": 1.1,
+    "radiusKm": 6700,
+    "liquidFraction": 0.6,
+    "reliefM": 6000,
+    "heatTransport": 1.8,
+    "albedo": 0.22,
+    "iceAlbedo": 0.35
+  },
+  "solvent": { "name": "water", "freezeK": 273.15, "boilK": 373.15, "rain": 1.0 },
+  "gases": {
+    "oxidant": { "name": "O₂", "bar": 0.12 },
+    "carbon": { "name": "CO₂", "bar": 0.004, "opacity": 0.13, "opacityBar": 1e-6 },
+    "reduced": { "name": "CH₄", "bar": 1e-6, "opacity": 0.05, "opacityBar": 1e-7 },
+    "backgroundOpacity": 0.05
+  },
+  "geology": {
+    "volcanicCarbon": 0.1,
+    "volcanicReductant": 0.03,
+    "oxidativeWeathering": 0.08,
+    "oxidantReferenceBar": 0.21,
+    "silicateWeathering": 0.06,
+    "carbonReferenceBar": 0.004,
+    "carbonBuffer": 40,
+    "burial": 0.002,
+    "reducedLifetimeYr": 10000,
+    "reducedBurning": 0.5,
+    "chemicalEnergy": 0.015
+  },
+  "life": {
+    "activationEv": 0.65,
+    "referenceK": 288,
+    "productivity": 2.0,
+    "multicellularOxidant": 0.008,
+    "landOxidant": 0.02,
+    "flightOxidant": 0.08,
+    "chemicalGases": [0, 0, 0.05],
+    "pathways": [
+      { "energy": 0, "chance": 2e-6 },
+      { "energy": 1, "chance": 2e-6 },
+      { "energy": 2, "chance": 1e-7 },
+      { "energy": 3, "chance": 5e-6 }
+    ],
+    "mediumShift": 5e-6,
+    "founders": [
+      { "energy": 0, "medium": 0, "logMass": -15 },
+      { "energy": 2, "medium": 0, "logMass": -14 },
+      { "energy": 3, "medium": 0, "logMass": -12 }
+    ]
+  }
+}

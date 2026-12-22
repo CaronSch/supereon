@@ -1,0 +1,63 @@
+{
+  "id": "ammonia-water",
+  "name": "Cold ammonia–water world",
+  "description": "A frigid world whose seas stay liquid because they are rich in ammonia. Chemistry crawls, and evolution with it. Speculative.",
+  "star": { "temperatureK": 4400, "flux": 390, "usableLight": 0.8 },
+  "orbit": {
+    "tidallyLocked": false,
+    "obliquityDeg": 10,
+    "obliquitySwingDeg": 1.0,
+    "obliquityPeriodKyr": 70,
+    "fluxSwing": 0.004,
+    "fluxPeriodKyr": 150
+  },
+  "planet": {
+    "gravity": 0.8,
+    "radiusKm": 5600,
+    "liquidFraction": 0.6,
+    "reliefM": 5000,
+    "heatTransport": 0.8,
+    "albedo": 0.28,
+    "iceAlbedo": 0.45
+  },
+  "solvent": { "name": "ammonia–water", "freezeK": 195, "boilK": 245, "rain": 0.6 },
+  "gases": {
+    "oxidant": { "name": "N₂O", "bar": 1e-6 },
+    "carbon": { "name": "CO₂", "bar": 0.01, "opacity": 0.13, "opacityBar": 1e-6 },
+    "reduced": { "name": "CH₄", "bar": 0.001, "opacity": 0.05, "opacityBar": 1e-7 },
+    "backgroundOpacity": 0.05
+  },
+  "geology": {
+    "volcanicCarbon": 0.1,
+    "volcanicReductant": 0.02,
+    "oxidativeWeathering": 0.06,
+    "oxidantReferenceBar": 0.1,
+    "silicateWeathering": 0.1,
+    "carbonReferenceBar": 0.01,
+    "carbonBuffer": 40,
+    "burial": 0.002,
+    "reducedLifetimeYr": 10000,
+    "reducedBurning": 0.5,
+    "chemicalEnergy": 0.03
+  },
+  "life": {
+    "activationEv": 0.4,
+    "referenceK": 215,
+    "productivity": 1.2,
+    "multicellularOxidant": 0.008,
+    "landOxidant": 0.01,
+    "flightOxidant": 0.06,
+    "chemicalGases": [0, 0, 0.05],
+    "pathways": [
+      { "energy": 0, "chance": 2e-6 },
+      { "energy": 1, "chance": 2e-6 },
+      { "energy": 2, "chance": 3e-9 },
+      { "energy": 3, "chance": 5e-6 }
+    ],
+    "mediumShift": 5e-6,
+    "founders": [
+      { "energy": 0, "medium": 0, "logMass": -15 },
+      { "energy": 1, "medium": 0, "logMass": -14 }
+    ]
+  }
+}
