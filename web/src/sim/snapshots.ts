@@ -115,16 +115,29 @@ export class SnapshotStore {
   }
 
   writeManifest(manifest: ReloadManifest): Promise<void> {
-    return this.enqueue(() => this.write(MANIFEST, new TextEncoder().encode(JSON.stringify(manifest))));
+    return this.enqueue(async () => {
+      const draft = `${MANIFEST}.new`;
+      await this.write(draft, new TextEncoder().encode(JSON.stringify(manifest)));
+      const file = await this.directory.getFileHandle(draft);
+      // Renaming is atomic, so a crash never leaves half a manifest.
+      await (file as unknown as { move(name: string): Promise<void> }).move(MANIFEST);
+    });
   }
 
+  /** Null when there is none, or when it can't be read; the snapshots are still good then. */
   readManifest(): Promise<ReloadManifest | null> {
     return this.enqueue(async () => {
       try {
-        return JSON.parse(new TextDecoder().decode(await this.read(MANIFEST)));
+        const manifest = JSON.parse(new TextDecoder().decode(await this.read(MANIFEST)));
+        if (typeof manifest?.year !== "number" || typeof manifest.feature?.id !== "string" || typeof manifest.feature.title !== "string") {
+          throw new Error("it is incomplete");
+        }
+        return manifest;
       } catch (error) {
-        if (error instanceof DOMException && error.name === "NotFoundError") return null;
-        throw error;
+        if (isNotFound(error)) return null;
+        this.onError(`The note about the last reload is damaged, so the newest snapshot is used: ${messageOf(error)}`);
+        await this.remove(MANIFEST);
+        return null;
       }
     });
   }
@@ -175,7 +188,7 @@ export class SnapshotStore {
     try {
       await this.directory.removeEntry(name);
     } catch (error) {
-      if (!(error instanceof DOMException && error.name === "NotFoundError")) throw error;
+      if (!isNotFound(error)) throw error;
     }
   }
 }
@@ -191,6 +204,10 @@ function takeLock(): Promise<void> {
       })
       .catch(() => reject(new Error("the world is already open in another tab")));
   });
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "NotFoundError";
 }
 
 function isQuotaError(error: unknown): boolean {

@@ -11,9 +11,7 @@ export interface RampLegend {
   max: number;
   /** On a log scale, equal distances are equal factors. */
   scale: "linear" | "log";
-  /** Evenly spaced colours from min to max. */
-  stops: string[];
-  /** The stops as a CSS `linear-gradient`, min on the left. */
+  /** CSS `linear-gradient`, min on the left. */
   gradient: string;
 }
 
@@ -21,7 +19,7 @@ export interface SwatchLegend {
   kind: "swatches";
   label: string;
   /** Empty when every species has its own colour. */
-  swatches: { label: string; colour: string }[];
+  swatches: { biome: Biome; colour: string }[];
 }
 
 export type Legend = RampLegend | SwatchLegend;
@@ -98,22 +96,6 @@ export interface Palette {
   elevation: Ramp;
 }
 
-const BIOME_NAMES: Record<Biome, string> = {
-  [Biome.DeepLiquid]: "Deep sea",
-  [Biome.ShallowLiquid]: "Shallow sea",
-  [Biome.FrozenLiquid]: "Sea ice",
-  [Biome.IceSheet]: "Ice sheet",
-  [Biome.ColdDesert]: "Cold desert",
-  [Biome.Tundra]: "Tundra",
-  [Biome.ColdForest]: "Cold forest",
-  [Biome.Grassland]: "Grassland",
-  [Biome.TemperateForest]: "Temperate forest",
-  [Biome.HotDesert]: "Hot desert",
-  [Biome.Savanna]: "Savanna",
-  [Biome.Rainforest]: "Rainforest",
-  [Biome.Scorched]: "Scorched",
-};
-
 /** Deep and shallow sea, each bare and full of life, for the three kinds of solvent. */
 function seaColours(freezeK: number): [string, string, string, string] {
   if (freezeK > 250) return ["#0d3261", "#104a66", "#318bb0", "#3da394"]; // water
@@ -185,15 +167,14 @@ export function legend(overlay: Overlay, world: WorldInfo): Legend {
   const palette = createPalette(world);
   const ramp = rampOf(overlay, palette);
   if (ramp) {
-    const { label, unit, min, max, scale } = ramp;
-    const stops = [...ramp.stops];
-    return { kind: "ramp", label, unit, min, max, scale, stops, gradient: `linear-gradient(to right, ${stops.join(", ")})` };
+    const { label, unit, min, max, scale, stops } = ramp;
+    return { kind: "ramp", label, unit, min, max, scale, gradient: `linear-gradient(to right, ${stops.join(", ")})` };
   }
   if (overlay === "species") return { kind: "swatches", label: "Most common species, one colour each", swatches: [] };
   return {
     kind: "swatches",
     label: "Biomes",
-    swatches: palette.biomes.map(({ grown }, biome) => ({ label: BIOME_NAMES[biome as Biome], colour: hex(grown) })),
+    swatches: palette.biomes.map(({ grown }, biome) => ({ biome, colour: hex(grown) })),
   };
 }
 
@@ -207,8 +188,8 @@ function place(ramp: Ramp, value: number): number {
   return clamp01((Math.log(value) * LOG10 - from) / (Math.log(ramp.max) * LOG10 - from));
 }
 
-/** 0..1 pseudo-random number per integer. */
-const hash = (n: number) => (Math.imul(n ^ (n >>> 15), 0x9e3779b1) >>> 0) / 4294967296;
+/** Scatters integers over 0..1, neighbours far apart. Each odd multiplier gives an independent sequence. */
+const hash = (n: number, multiplier = 0x9e3779b1) => (Math.imul(n ^ (n >>> 15), multiplier) >>> 0) / 4294967296;
 
 const gamma = (v: number) => 255 * (v <= 0.0031308 ? 12.92 * clamp01(v) : 1.055 * Math.pow(Math.min(v, 1), 1 / 2.4) - 0.055);
 
@@ -273,8 +254,7 @@ export function paint(overlay: Overlay, frame: Frame, world: WorldInfo, palette:
         out[cell * 4 + 2] = 54;
         continue;
       }
-      const hue = frame.dominantHue[cell] + (hash(id) - 0.5) * 0.3;
-      writeOklch(out, cell * 4, 0.52 + 0.28 * hash(id + 0x5bd1), 0.09 + 0.07 * hash(id + 0x1b87), hue);
+      writeOklch(out, cell * 4, 0.52 + 0.28 * hash(id, 0xc13fa9a9), 0.09 + 0.07 * hash(id, 0x91e10da5), hash(id));
     }
     return;
   }
@@ -307,7 +287,7 @@ export function paintSurface(frame: Frame, out: Uint8Array) {
   }
 }
 
-/** Approximate sRGB colour of a black body, for star light. */
+/** Approximate colour of a black body as sRGB, 0..255 each, for star light. */
 export function starColour(kelvin: number): RGB {
   const t = Math.min(Math.max(kelvin, 1000), 15000) / 100;
   const r = t <= 66 ? 255 : 329.7 * (t - 60) ** -0.1332;

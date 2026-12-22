@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { SpeciesRecord } from "../sim/protocol";
-  import { axisLabel, axisYears, prepare, TRACK_LEFT, TRACK_RIGHT, type YearRange } from "./canvas";
+  import { axisTicks, prepare, TRACK_LEFT, TRACK_RIGHT, type YearRange } from "./canvas";
   import { celsius, mass, years } from "./format";
   import { ENERGIES, ENERGY_COLOURS, energyName, hueColour, MEDIA, MEDIUM_COLOURS, MEDIUM_NAMES, MEDIUM_PHRASES } from "./labels";
   import type { Session } from "./session.svelte";
@@ -100,12 +100,12 @@
     context.textBaseline = "middle";
     context.textAlign = "center";
     context.fillStyle = "#a3a9ae";
-    for (const tick of axisYears(shown.years, trackWidth / 130)) {
-      const at = x(tick);
+    for (const { year, label } of axisTicks(shown.years, trackWidth / 130)) {
+      const at = x(year);
       context.globalAlpha = 0.25;
       context.fillRect(at, TOP, 0.5, trackHeight);
       context.globalAlpha = 1;
-      if (at > TRACK_LEFT + 20 && at < right - 20) context.fillText(axisLabel(tick, shown.years), at, height - BOTTOM / 2);
+      if (at > TRACK_LEFT + 20 && at < right - 20) context.fillText(label, at, height - BOTTOM / 2);
     }
 
     context.save();

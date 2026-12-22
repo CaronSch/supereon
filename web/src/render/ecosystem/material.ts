@@ -1,5 +1,4 @@
 import {
-  Color,
   InterpolationSamplingMode,
   InterpolationSamplingType,
   MeshLambertNodeMaterial,
@@ -37,7 +36,6 @@ export function createSceneUniforms() {
     glow: uniform(0),
     /** Strength of the rippling light under a sunlit surface. */
     caustics: uniform(0),
-    starlight: uniform(new Color(1, 1, 1)),
     /** Soft light edge that makes magnified cells look translucent. */
     rim: uniform(0),
   };
@@ -48,7 +46,7 @@ export type SceneUniforms = ReturnType<typeof createSceneUniforms>;
 /** Per-mesh values the shared creature material reads from `userData`. */
 export interface CreatureLook {
   flex: Vector4;
-  /** 1 while the species is picked. */
+  /** 1 while the species is watched, else 0. */
   highlight: number;
 }
 

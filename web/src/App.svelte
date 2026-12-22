@@ -55,14 +55,15 @@
   onMount(() => {
     const stop = session.start(client.resumed());
     connectDaemon(client);
-    createPlanetView(globe).then(
+    createPlanetView(globe, {
+      pick: (picked) => session.select(picked),
+      hover: (hovered) => (session.hovered = hovered),
+      zoomLevel: (level) => session.setZoom(level),
+      enter: (entered) => void session.enterEcosystem(entered),
+    }).then(
       (planet) => {
         if (session.world) planet.setWorld(session.world);
         if (session.frame) planet.setFrame(session.frame);
-        planet.onPick((picked) => session.select(picked));
-        planet.onHover((hovered) => (session.hovered = hovered));
-        planet.onZoomLevel((level) => session.setZoom(level));
-        planet.onEnter((entered) => void session.enterEcosystem(entered));
         session.planet = planet;
       },
       (error) => session.fail(error),
@@ -89,7 +90,7 @@
     } else if (event.key === "t" && !session.ecosystem) {
       session.showTree(!session.treeOpen);
     } else if (event.key === "Escape") {
-      if (session.status.seeking) session.stopSeek();
+      if (session.status.seeking) client.stopSeek();
       else if (session.treeOpen) session.showTree(false);
       else if (session.ecosystem) session.leaveEcosystem();
       else if (logOpen) logOpen = false;

@@ -46,7 +46,7 @@ export function buildAnimal(group: Group, random: Random, gravity: number): Body
   const builder = new BodyBuilder(random);
   if (isRadial(traits.symmetry)) {
     if (group.motion === Motion.Walk) return radialWalker(builder, plan);
-    return jelly(builder, plan, group.motion === Motion.Drift);
+    return jelly(builder, plan);
   }
   if (group.motion === Motion.Fly) return flier(builder, plan, random);
   if (group.motion === Motion.Swim) return swimmer(builder, plan, random);
@@ -551,8 +551,8 @@ function radialWalker(builder: BodyBuilder, plan: Plan): Body {
 }
 
 /** A pulsing bell with trailing tentacles; in the air it is a gas bag. */
-function jelly(builder: BodyBuilder, plan: Plan, floats: boolean): Body {
-  const bell = floats ? 0.34 : 0.3;
+function jelly(builder: BodyBuilder, plan: Plan): Body {
+  const bell = 0.34;
   const ribs = 10;
   const skirt = [
     { x: 0, y: 0, z: 0, rx: bell * 0.72 },

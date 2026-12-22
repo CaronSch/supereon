@@ -42,10 +42,11 @@ type Vec3 = Node<"vec3">;
 
 export interface Globe {
   mesh: Mesh;
-  /** Four bytes per cell; call `upload` after changing them. */
+  /** Four bytes per cell; call the matching upload after changing them. */
   colours: Uint8Array;
   surface: Uint8Array;
-  upload(): void;
+  uploadColours(): void;
+  uploadSurface(): void;
   dispose(): void;
 }
 
@@ -69,8 +70,10 @@ export function createGlobe(world: WorldInfo, noise: Data3DTexture, u: Uniforms)
     mesh,
     colours: colours.data,
     surface: surface.data,
-    upload() {
+    uploadColours() {
       colours.texture.needsUpdate = true;
+    },
+    uploadSurface() {
       surface.texture.needsUpdate = true;
     },
     dispose() {

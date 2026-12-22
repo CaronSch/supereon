@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { SimEvent } from "../sim/protocol";
-  import { axisLabel, axisYears, prepare, TRACK_LEFT, TRACK_RIGHT } from "./canvas";
+  import { axisTicks, prepare, TRACK_LEFT, TRACK_RIGHT } from "./canvas";
   import { EVENT_SHAPES } from "./EventMark.svelte";
   import { carbon, celsius, count, pressure, years } from "./format";
   import type { Sample } from "./history";
@@ -78,10 +78,10 @@
 
     context.fillStyle = "#a3a9ae";
     context.textAlign = "center";
-    for (const tick of axisYears(range, trackWidth / 130)) {
-      const at = x(tick);
+    for (const { year, label } of axisTicks(range, trackWidth / 130)) {
+      const at = x(year);
       context.fillRect(at, MARKS, 0.5, 4 * ROW);
-      if (at > TRACK_LEFT + 20 && at < right - 20) context.fillText(axisLabel(tick, range), at, HEIGHT - AXIS / 2 + 1);
+      if (at > TRACK_LEFT + 20 && at < right - 20) context.fillText(label, at, HEIGHT - AXIS / 2 + 1);
     }
 
     rows.forEach((row, i) => {

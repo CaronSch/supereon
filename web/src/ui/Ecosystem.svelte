@@ -12,7 +12,10 @@
   onMount(() => {
     let gone = false;
     let created: EcosystemView | null = null;
-    createEcosystemView(canvas).then(
+    createEcosystemView(canvas, {
+      exit: () => session.leaveEcosystem(),
+      pick: (species) => session.toggleWatch(species),
+    }).then(
       (ready) => {
         if (gone) {
           ready.dispose();
@@ -20,8 +23,6 @@
         }
         created = ready;
         ready.setScene(cell, session.world!, session.metrics!);
-        ready.onExit(() => session.leaveEcosystem());
-        ready.onPick((species) => session.watch(species));
         view = ready;
       },
       (error) => {
@@ -35,6 +36,8 @@
       view = null;
     };
   });
+
+  $effect(() => view?.setWatched(session.watched));
 </script>
 
 <canvas bind:this={canvas} aria-label="Creatures of the selected cell"></canvas>

@@ -38,6 +38,8 @@ interface Seek {
   at: number;
   /** False while the snapshot loads. */
   running: boolean;
+  /** Stop at the loaded snapshot instead of replaying. */
+  stopped: boolean;
   done: Promise<void>;
   finish: () => void;
 }
@@ -127,9 +129,11 @@ function advance(sim: Simulation, steps: number): void {
   const end = performance.now();
   scheduler.ran(batch, end - start);
   meter.add(batch, end);
-  presentYear = Math.max(presentYear, sim.year);
   frameDirty = true;
-  if (sim.year % SNAPSHOT_YEARS === 0) void saveSnapshot(sim);
+  if (sim.year > presentYear) {
+    presentYear = sim.year;
+    if (sim.year % SNAPSHOT_YEARS === 0) void saveSnapshot(sim);
+  }
   postEvents(sim);
 }
 
@@ -207,7 +211,10 @@ async function loadFirst(store: SnapshotStore, keys: SnapshotKey[]): Promise<{ s
 async function resume(store: SnapshotStore): Promise<boolean> {
   const manifest = await store.readManifest();
   const loaded = await loadFirst(store, await store.upTo(manifest?.year ?? Infinity));
-  if (!loaded) return false;
+  if (!loaded) {
+    await store.deleteManifest();
+    return false;
+  }
   const { sim: next, key } = loaded;
   if (manifest) next.addFeatureEvent(manifest.feature.id, manifest.feature.title);
   adopt(next);
@@ -351,7 +358,7 @@ const commands = {
     const done = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    const mine: Seek = { from: current.year, to, at: current.year, running: false, done, finish };
+    const mine: Seek = { from: current.year, to, at: current.year, running: false, stopped: false, done, finish };
     seek = mine;
     setPlaying(false);
     try {
@@ -378,9 +385,18 @@ const commands = {
       }
       throw error;
     }
-    mine.running = true;
+    if (mine.stopped) endSeek();
+    else mine.running = true;
     setPlaying(playing);
     await done;
+  },
+
+  stopSeek(): void {
+    if (!seek) return;
+    // While the snapshot loads the world is still at the old year; `seek` ends once it is in.
+    if (seek.running) endSeek();
+    else seek.stopped = true;
+    setPlaying(false);
   },
 
   triggerAsteroid(cell: number, diameterKm: number): void {
@@ -391,6 +407,8 @@ const commands = {
       // The past changed: what came after it belongs to a timeline that is gone.
       const year = sim.year;
       presentYear = year;
+      // At once: playing on may pass the old present before the files are deleted.
+      postStatus();
       void store?.keepOnly((key) => key.year <= year).then(postStatus);
     }
     actionLog = sim.actions();
@@ -415,7 +433,7 @@ const commands = {
   },
 
   async prepareReload(feature: { title: string; id: string }): Promise<void> {
-    await seek?.done;
+    while (seek) await seek.done;
     if (!sim) return;
     if (!store) throw new Error("The world can't be saved, so the page keeps the old code");
     const speed = targetSpeed === Infinity ? null : targetSpeed;

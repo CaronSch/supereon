@@ -241,6 +241,8 @@ export interface SimClient {
   setSpeed(yearsPerSecond: number): void;
   /** Loads the nearest earlier snapshot and replays to `year`. */
   seek(year: number): Promise<void>;
+  /** Ends a running seek, paused at the year it has reached. */
+  stopSeek(): void;
   /** Applied at the start of the next step and logged, so replays repeat it. */
   triggerAsteroid(cell: number, diameterKm: number): void;
   /** Fills `Frame.watched` with this species' range; null stops. */

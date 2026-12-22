@@ -14,8 +14,9 @@ export interface TreeLayout {
 export function layoutTree(species: ReadonlyMap<number, SpeciesRecord>): TreeLayout {
   const children = new Map<number, SpeciesRecord[]>();
   const roots: SpeciesRecord[] = [];
-  const byBirth = [...species.values()].sort((a, b) => a.bornYear - b.bornYear || a.id - b.id);
-  for (const record of byBirth) {
+  // Ids grow with time: forwards visits parents and elder siblings first, backwards visits children first.
+  const byId = [...species.values()].sort((a, b) => a.id - b.id);
+  for (const record of byId) {
     if (!species.has(record.parent)) {
       roots.push(record);
       continue;
@@ -25,9 +26,9 @@ export function layoutTree(species: ReadonlyMap<number, SpeciesRecord>): TreeLay
     else children.set(record.parent, [record]);
   }
 
-  // Ids grow with time, so walking from the newest id visits children before their parents.
   const size = new Map<number, number>();
-  for (const record of [...species.values()].sort((a, b) => b.id - a.id)) {
+  for (let i = byId.length - 1; i >= 0; i--) {
+    const record = byId[i];
     const own = (size.get(record.id) ?? 0) + 1;
     size.set(record.id, own);
     size.set(record.parent, (size.get(record.parent) ?? 0) + own);

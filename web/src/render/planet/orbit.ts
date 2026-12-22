@@ -28,11 +28,8 @@ export interface OrbitEvents {
 export interface Orbit {
   /** Pointer position in pixels from the canvas corner, or null when it is away or dragging. */
   readonly pointer: { x: number; y: number } | null;
-  readonly level: ZoomLevel;
   /** Unit vector to the ground in the middle of the view. */
   readonly focus: Vector3;
-  /** Distance to the ground in planet radii. */
-  readonly distance: number;
   /** 0 seen from afar, 1 in the region view. */
   readonly closeness: number;
   update(seconds: number): void;
@@ -324,13 +321,7 @@ export function createOrbit(canvas: HTMLCanvasElement, camera: PerspectiveCamera
     get pointer() {
       return inside && held.size === 0 ? pointer : null;
     },
-    get level() {
-      return level;
-    },
     focus,
-    get distance() {
-      return Math.exp(zoom);
-    },
     get closeness() {
       return closeness;
     },

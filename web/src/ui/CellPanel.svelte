@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { scaleLabel } from "../render/ecosystem/view";
   import type { CellDetail } from "../sim/protocol";
   import { celsius, count, density, digits, mass, percent, place } from "./format";
   import { BIOME_NAMES, ENERGY_COLOURS, energyName, MEDIUM_PHRASES } from "./labels";
@@ -34,11 +35,12 @@
   <dl class="stats">
     <div><dt>Temperature</dt><dd>{celsius(cell.temperature)}</dd></div>
     <div><dt>Rain</dt><dd>{digits(cell.precipitation)} m/yr</dd></div>
-    <div><dt>Light</dt><dd>{percent(cell.light)}</dd></div>
+    <div><dt>Light</dt><dd>{cell.light.toFixed(1)} × Earth</dd></div>
     <div><dt>{cell.elevation < 0 ? "Depth" : "Height"}</dt><dd>{count(Math.abs(cell.elevation))} m</dd></div>
   </dl>
 
   {#if session.ecosystem}
+    <p class="muted">{scaleLabel(cell)}</p>
     <button class="primary" onclick={() => session.leaveEcosystem()}>Back to the globe</button>
   {:else}
     <div class="actions">
@@ -68,7 +70,7 @@
         <button
           class="bare population"
           aria-pressed={session.watched === population.species}
-          onclick={() => session.watch(session.watched === population.species ? null : population.species)}
+          onclick={() => session.toggleWatch(population.species)}
           title="Show where this species lives"
         >
           <span class="name"><span class="taxon">{session.nameOf(population.species)}</span></span>
@@ -78,7 +80,7 @@
             {energyName(population.energy, oxidant)}, {MEDIUM_PHRASES[population.medium]}
           </span>
           <span class="muted">{mass(population.traits.logMass)}, {celsius(population.traits.tempOptimum)}</span>
-          <span class="share" style:width="{(100 * population.biomass) / total}%"></span>
+          <span class="share" style:width="{(100 * population.biomass) / (total || 1)}%"></span>
         </button>
       </li>
     {/each}

@@ -85,7 +85,7 @@ function filament(builder: BodyBuilder, body: Tint, cells: number): void {
   for (let c = 0; c < cells; c++) {
     // One in five is a fat storage cell, as in real cyanobacteria.
     const special = c % 5 === 2;
-    const z = mix(-long / 2, long / 2, cells === 1 ? 0.5 : c / (cells - 1));
+    const z = mix(-long / 2, long / 2, c / (cells - 1));
     const wide = special ? r * 1.35 : r;
     builder.blob([Math.sin(c * 0.6) * 0.04, 0, z], [wide, wide, r * 1.05], special ? shade(body, 1.7) : body);
   }

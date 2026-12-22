@@ -65,7 +65,7 @@
   {/if}
   <span class="muted achieved" title="{Math.round(status.stepsPerSecond)} steps per second on {status.threads} threads">{achieved}</span>
 
-  {#if status.seeking}<button onclick={() => session.stopSeek()} title="Stop replaying (Escape)">Stop here</button>{/if}
+  {#if status.seeking}<button onclick={() => session.client.stopSeek()} title="Stop replaying (Escape)">Stop here</button>{/if}
 
   <div class="views">
     <button aria-pressed={logOpen} onclick={() => (logOpen = !logOpen)}>Events</button>

@@ -44,8 +44,9 @@ export class NameBook {
   /** Species id to the id of the species that founded its genus. Kept when the simulation forgets old species. */
   #founder = new Map<number, number>();
 
-  clear(): void {
-    this.#founder.clear();
+  /** Drops every species with a higher id; the simulation hands those ids out again. */
+  forgetAfter(id: number): void {
+    for (const known of this.#founder.keys()) if (known > id) this.#founder.delete(known);
   }
 
   #founderOf(id: number, species: ReadonlyMap<number, SpeciesRecord>): number | undefined {

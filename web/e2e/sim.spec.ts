@@ -73,6 +73,24 @@ test("rewinding and playing on repeats history, until the past is changed", asyn
   await seek(page, end);
   expect(await hash(page)).toBe(endHash);
 
+  // Stopping a rewind, also while its snapshot loads, leaves the world paused at the year it got to.
+  const stopped = await page.evaluate(async (end) => {
+    const { client } = window.sim;
+    const years = [];
+    for (const wait of [0, 300]) {
+      const seeking = client.seek(9_000_000);
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      client.stopSeek();
+      await seeking;
+      years.push((await client.cellDetail(0)).year);
+      await client.seek(end);
+    }
+    return years;
+  }, end);
+  expect(stopped[0]).toBeLessThan(9_000_000);
+  expect(stopped[1]).toBeLessThan(9_000_000);
+  expect(stopped[1]).toBeGreaterThan(0);
+
   await seek(page, 1_000_000);
   await page.evaluate(() => window.sim.client.triggerAsteroid(100, 60));
   await expect.poll(async () => (await status(page)).snapshotYears).toEqual([0]);
@@ -111,13 +129,22 @@ test("the world survives a reload with a new feature", async ({ page }) => {
   expect(feature).toMatchObject({ kind: "feature", year: saved.year });
   await page.waitForFunction((year) => window.sim.seen.year > year, saved.year);
   await seek(page, saved.year);
+  expect(await hash(page)).toBe(saved.hash);
   expect(await errors(page)).toEqual([]);
 
-  // A plain reload carries on too, paused.
+  // A plain reload carries on too, paused, even when the note for a feature reload is damaged.
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const directory = await root.getDirectoryHandle("snapshots");
+    const file = await (await directory.getFileHandle("reload.json", { create: true })).createWritable();
+    await file.write('{"feature":');
+    await file.close();
+  });
   await page.reload();
   await page.waitForFunction(() => "sim" in window);
   expect(await page.evaluate(() => window.sim.client.resumed())).toBe(true);
   expect(await status(page)).toMatchObject({ playing: false, presentYear: saved.year });
+  expect(await errors(page)).toEqual([expect.stringContaining("damaged")]);
 });
 
 test("the clock keeps the requested speed", async ({ page }) => {

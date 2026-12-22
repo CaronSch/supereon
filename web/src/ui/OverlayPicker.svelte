@@ -2,6 +2,7 @@
   import { legend } from "../render/planet/colours";
   import type { Overlay } from "../render/types";
   import { digits } from "./format";
+  import { BIOME_NAMES } from "./labels";
   import type { Session } from "./session.svelte";
 
   let { session }: { session: Session } = $props();
@@ -43,8 +44,8 @@
     </div>
   {:else if key}
     <ul>
-      {#each key.swatches as { label, colour } (label)}
-        <li><span class="swatch" style:background={colour}></span>{label}</li>
+      {#each key.swatches as { biome, colour } (biome)}
+        <li><span class="swatch" style:background={colour}></span>{BIOME_NAMES[biome]}</li>
       {:else}
         <li class="muted">{key.label}</li>
       {/each}

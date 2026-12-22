@@ -14,6 +14,14 @@ export type Overlay =
 
 export type ZoomLevel = "planet" | "region";
 
+export interface PlanetEvents {
+  pick(cell: number): void;
+  hover(cell: number | null): void;
+  zoomLevel(level: ZoomLevel): void;
+  /** The user kept zooming in past the region view: open the ecosystem at this cell. */
+  enter(cell: number): void;
+}
+
 /** The globe, from full planet down to about 1,000 km. Implemented in `planet/view.ts`. */
 export interface PlanetView {
   setWorld(world: WorldInfo): void;
@@ -27,22 +35,22 @@ export interface PlanetView {
   flyTo(cell: number, level: ZoomLevel): void;
   /** Plays an impact at a cell. */
   impact(cell: number, diameterKm: number): void;
-  onPick(callback: (cell: number) => void): void;
-  onHover(callback: (cell: number | null) => void): void;
-  onZoomLevel(callback: (level: ZoomLevel) => void): void;
-  /** The user kept zooming in past the region view: open the ecosystem at this cell. */
-  onEnter(callback: (cell: number) => void): void;
   stats(): RenderStats;
   dispose(): void;
+}
+
+export interface EcosystemEvents {
+  /** The user zoomed out: go back to the globe. */
+  exit(): void;
+  /** The user clicked a creature. */
+  pick(species: number): void;
 }
 
 /** Creatures of one cell, about 1 km across. Implemented in `ecosystem/view.ts`. */
 export interface EcosystemView {
   setScene(cell: CellDetail, world: WorldInfo, metrics: Metrics): void;
-  /** The user zoomed out: go back to the globe. */
-  onExit(callback: () => void): void;
-  /** The user clicked a creature. */
-  onPick(callback: (species: number) => void): void;
+  /** Makes the creatures of a species glow; null clears it. The page decides, clicks only report. */
+  setWatched(species: number | null): void;
   stats(): RenderStats & { creatures: number };
   dispose(): void;
 }
@@ -52,5 +60,5 @@ export interface RenderStats {
   backend: "webgpu" | "webgl2";
 }
 
-export type CreatePlanetView = (canvas: HTMLCanvasElement) => Promise<PlanetView>;
-export type CreateEcosystemView = (canvas: HTMLCanvasElement) => Promise<EcosystemView>;
+export type CreatePlanetView = (canvas: HTMLCanvasElement, events: PlanetEvents) => Promise<PlanetView>;
+export type CreateEcosystemView = (canvas: HTMLCanvasElement, events: EcosystemEvents) => Promise<EcosystemView>;

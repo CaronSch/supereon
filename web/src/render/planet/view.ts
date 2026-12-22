@@ -1,6 +1,6 @@
 import { Color, PerspectiveCamera, SRGBColorSpace, Scene, Vector3, WebGPURenderer } from "three/webgpu";
 import type { Frame, WorldInfo } from "../../sim/protocol";
-import type { CreatePlanetView, Overlay, PlanetView, ZoomLevel } from "../types";
+import type { CreatePlanetView, Overlay, PlanetView } from "../types";
 import { createArrows, type Arrows } from "./arrows";
 import { createPalette, paint, paintSurface, starColour, type Palette } from "./colours";
 import { createGlobe, type Globe } from "./globe";
@@ -10,8 +10,6 @@ import { createNoise } from "./noise";
 import { FIELD_OF_VIEW, createOrbit, hitSphere } from "./orbit";
 import { createSky } from "./sky";
 import { createUniforms } from "./uniforms";
-
-export { legend, type Legend } from "./colours";
 
 /** Seconds the star takes around the sky; a pretty pace, not the planet's real day. */
 const DAY_SECONDS = 300;
@@ -32,7 +30,7 @@ interface Planet {
   shown: Float32Array;
 }
 
-export const createPlanetView: CreatePlanetView = async (canvas) => {
+export const createPlanetView: CreatePlanetView = async (canvas, events) => {
   const renderer = new WebGPURenderer({ canvas, antialias: true });
   await renderer.init();
   const webgpu = "isWebGPUBackend" in renderer.backend;
@@ -59,11 +57,6 @@ export const createPlanetView: CreatePlanetView = async (canvas) => {
   let arrowsStale = false;
   let resized = true;
 
-  const picks: ((cell: number) => void)[] = [];
-  const hovers: ((cell: number | null) => void)[] = [];
-  const levels: ((level: ZoomLevel) => void)[] = [];
-  const enters: ((cell: number) => void)[] = [];
-
   const ray = new Vector3();
   const airTarget = new Color(0.3, 0.55, 1);
   const right = new Vector3();
@@ -72,7 +65,7 @@ export const createPlanetView: CreatePlanetView = async (canvas) => {
   const orbit = createOrbit(canvas, camera, {
     click(x, y) {
       const cell = cellAt(x, y);
-      if (cell !== NONE) for (const callback of picks) callback(cell);
+      if (cell !== NONE) events.pick(cell);
     },
     doubleClick(x, y) {
       enter(cellAt(x, y));
@@ -82,13 +75,11 @@ export const createPlanetView: CreatePlanetView = async (canvas) => {
       const under = pointer ? cellAt(pointer.x, pointer.y) : NONE;
       enter(under === NONE ? centre : under);
     },
-    level(level) {
-      for (const callback of levels) callback(level);
-    },
+    level: (level) => events.zoomLevel(level),
   });
 
   function enter(cell: number) {
-    if (planet && cell !== NONE) for (const callback of enters) callback(cell);
+    if (planet && cell !== NONE) events.enter(cell);
   }
 
   /** Walks from cell to cell towards a direction. */
@@ -126,6 +117,7 @@ export const createPlanetView: CreatePlanetView = async (canvas) => {
     if (!planet || !frame) return;
     paint(overlay, frame, planet.world, planet.palette, planet.target);
     paintSurface(frame, planet.globe.surface);
+    planet.globe.uploadSurface();
     settling = true;
   }
 
@@ -150,7 +142,7 @@ export const createPlanetView: CreatePlanetView = async (canvas) => {
       shown[i] += change * share;
       globe.colours[i] = shown[i] + 0.5;
     }
-    globe.upload();
+    globe.uploadColours();
     settling = furthest > 0.5 && !snap;
     snap = false;
   }
@@ -207,7 +199,7 @@ export const createPlanetView: CreatePlanetView = async (canvas) => {
     const under = pointer ? cellAt(pointer.x, pointer.y) : NONE;
     if (under === hovered) return;
     hovered = u.hovered.value = under;
-    for (const callback of hovers) callback(under === NONE ? null : under);
+    events.hover(under === NONE ? null : under);
   }
 
   function clearPlanet() {
@@ -296,10 +288,6 @@ export const createPlanetView: CreatePlanetView = async (canvas) => {
     impact(cell, diameterKm) {
       if (planet) impact.start(ray.fromArray(planet.world.positions, cell * 3), diameterKm);
     },
-    onPick: (callback) => void picks.push(callback),
-    onHover: (callback) => void hovers.push(callback),
-    onZoomLevel: (callback) => void levels.push(callback),
-    onEnter: (callback) => void enters.push(callback),
     stats: () => ({ fps, backend: webgpu ? "webgpu" : "webgl2" }),
     dispose() {
       renderer.setAnimationLoop(null);

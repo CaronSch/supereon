@@ -40,7 +40,7 @@
       </dl>
       <div class="split" aria-hidden="true">
         {#each ENERGIES as energy (energy)}
-          <span style:width="{(100 * metrics.biomassByEnergy[energy]) / metrics.biomass}%" style:background={ENERGY_COLOURS[energy]}></span>
+          <span style:width="{(100 * metrics.biomassByEnergy[energy]) / (metrics.biomass || 1)}%" style:background={ENERGY_COLOURS[energy]}></span>
         {/each}
       </div>
       <dl class="facts">

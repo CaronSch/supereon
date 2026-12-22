@@ -1,4 +1,4 @@
-import type { Frame, SimClient, SimStatus, WorldInfo } from "./protocol";
+import type { Frame, SimClient, SimEvent, SimStatus, WorldInfo } from "./protocol";
 import type { Commands, FromWorker, ToWorker } from "./worker";
 
 /** Cores left for the page, the GPU process and the system. */
@@ -45,7 +45,7 @@ export function createSimClient(): WorkerSimClient {
   const worlds = new Listeners<WorldInfo>();
   const frames = new Listeners<Frame>();
   const statuses = new Listeners<SimStatus>();
-  const events = new Listeners<Parameters<Parameters<SimClient["onEvent"]>[0]>[0]>();
+  const events = new Listeners<SimEvent>();
   const errors = new Listeners<string>();
   let world: WorldInfo | null = null;
   let frame: Frame | null = null;
@@ -111,6 +111,7 @@ export function createSimClient(): WorkerSimClient {
     stepOnce: () => send("stepOnce"),
     setSpeed: (yearsPerSecond) => send("setSpeed", yearsPerSecond),
     seek: (year) => call("seek", year),
+    stopSeek: () => send("stopSeek"),
     triggerAsteroid: (cell, diameterKm) => send("triggerAsteroid", cell, diameterKm),
     watchSpecies: (id) => send("watchSpecies", id),
     cellDetail: (cell) => call("cellDetail", cell),

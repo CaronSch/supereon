@@ -25,7 +25,7 @@ export const ENERGY_COLOURS: Record<Energy, string> = {
 };
 
 export const MEDIUM_NAMES: Record<Medium, string> = {
-  [Medium.Water]: "Sea",
+  [Medium.Water]: "Water",
   [Medium.Land]: "Land",
   [Medium.Air]: "Air",
 };

@@ -22,19 +22,18 @@ export interface YearRange {
   to: number;
 }
 
-/** Round years for an axis, about `target` of them. */
-export function axisYears({ from, to }: YearRange, target: number): number[] {
+/** Round years for an axis, about `target` of them, labelled finely enough to tell neighbours apart. */
+export function axisTicks({ from, to }: YearRange, target: number): { year: number; label: string }[] {
   const rough = (to - from) / target;
   const power = 10 ** Math.floor(Math.log10(rough));
   const step = Math.max(1000, power * ([1, 2, 5].find((m) => m * power >= rough) ?? 10));
-  const ticks: number[] = [];
-  for (let year = Math.ceil(from / step) * step; year <= to; year += step) ticks.push(year);
+  const ticks: { year: number; label: string }[] = [];
+  for (let year = Math.ceil(from / step) * step; year <= to; year += step) ticks.push({ year, label: tickLabel(year, step) });
   return ticks;
 }
 
-export function axisLabel(year: number, range: YearRange): string {
-  const span = range.to - range.from;
-  if (span < 1e6) return `${(year / 1e6).toFixed(2)} Myr`;
-  if (span < 1e7) return `${(year / 1e6).toFixed(1)} Myr`;
-  return `${Math.round(year / 1e6).toLocaleString("en-GB")} Myr`;
+function tickLabel(year: number, step: number): string {
+  if (step < 1e5) return `${Math.round(year / 1e3).toLocaleString("en-GB")} kyr`;
+  const decimals = step < 1e6 ? 1 : 0;
+  return `${(year / 1e6).toLocaleString("en-GB", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })} Myr`;
 }

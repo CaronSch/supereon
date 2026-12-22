@@ -91,17 +91,11 @@ impl From<World> for Simulation {
 
 #[wasm_bindgen]
 impl Simulation {
-    /// `preset` is the id of a built-in preset or a whole preset as JSON.
+    /// `preset` is the id of a built-in preset.
     #[wasm_bindgen(constructor)]
     pub fn new(preset: &str, seed: f64, level: u32) -> Result<Self, JsError> {
-        let preset = if preset.starts_with('{') {
-            Preset::from_json(preset)?
-        } else {
-            Preset::builtin()
-                .into_iter()
-                .find(|known| known.id == preset)
-                .ok_or_else(|| JsError::new(&format!("There is no world type called {preset}")))?
-        };
+        let preset = Preset::find(preset)
+            .ok_or_else(|| JsError::new(&format!("There is no world type called {preset}")))?;
         Ok(World::new(preset, seed as u64, level).into())
     }
 
@@ -115,9 +109,12 @@ impl Simulation {
     }
 
     pub fn step(&mut self, steps: u32) {
-        for _ in 0..steps {
-            self.world.step();
-        }
+        // Inside the pool from start to end: entering it costs a wake-up for every parallel loop.
+        rayon::scope(|_| {
+            for _ in 0..steps {
+                self.world.step();
+            }
+        });
     }
 
     pub fn asteroid(&mut self, cell: u32, diameter_km: f32) {

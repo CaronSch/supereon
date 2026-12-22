@@ -1,5 +1,6 @@
-import { Color, Vector3 } from "three/webgpu";
+import { Color, SRGBColorSpace, Vector3 } from "three/webgpu";
 import { Biome, type CellDetail, type Metrics, type WorldInfo } from "../../sim/protocol";
+import { starColour } from "../planet/colours";
 import { clamp, mix, seedFrom, smoothstep } from "./random";
 import type { Sample } from "./sample";
 
@@ -28,7 +29,9 @@ export interface Ambience {
 export function createAmbience(cell: CellDetail, sample: Sample, world: WorldInfo, metrics: Metrics): Ambience {
   const { preset } = world;
   const white = new Color(1, 1, 1);
-  const star = starColour(preset.starTemperature).lerp(white, 0.35);
+  // Cooler than 1,500 K the formula has no green left; no star is that cool.
+  const [r, g, b] = starColour(Math.max(1500, preset.starTemperature));
+  const star = new Color().setRGB(r / 255, g / 255, b / 255, SRGBColorSpace).lerp(white, 0.35);
   const red = clamp((5200 - preset.starTemperature) / 2400, 0, 1);
   // Eyes adapt: Titan gets a hundredth of our sunlight and still has a day.
   const day = cell.light > 0 ? clamp(1 + 0.3 * Math.log10(cell.light / 0.8), 0, 1) : 0;
@@ -107,13 +110,4 @@ function sunDirection(cell: CellDetail, world: WorldInfo): Vector3 {
   // Behind the dark side's horizon the brightest light is the sky itself, from above.
   const height = elevation > 0.12 ? elevation : 0.9;
   return new Vector3(Math.cos(azimuth) * Math.cos(height), Math.sin(height), Math.sin(azimuth) * Math.cos(height));
-}
-
-/** Blackbody colour, after Tanner Helland's fit. */
-function starColour(kelvin: number): Color {
-  const t = clamp(kelvin, 1500, 15000) / 100;
-  const r = t <= 66 ? 255 : 329.7 * (t - 60) ** -0.1332;
-  const g = t <= 66 ? 99.47 * Math.log(t) - 161.12 : 288.12 * (t - 60) ** -0.0755;
-  const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.52 * Math.log(t - 10) - 305.04;
-  return new Color().setRGB(clamp(r, 0, 255) / 255, clamp(g, 0, 255) / 255, clamp(b, 0, 255) / 255, "srgb");
 }

@@ -121,7 +121,8 @@ export function createArrows(world: WorldInfo, u: Uniforms): Arrows {
           const other = neighbours[cell * 6 + k];
           const flow = share * (watched[cell] - watched[other]);
           // Seen from the cell it leaves, so every pair counts once.
-          if (flow < MIN_FLOW || visited[other] !== visit) continue;
+          // Not into cells without the species: it cannot live there.
+          if (flow < MIN_FLOW || watched[other] <= 0 || visited[other] !== visit) continue;
           const high = 1.004 + Math.max(surfaceHeight(elevation[cell]), surfaceHeight(elevation[other]));
           place(from.array as Float32Array, count * 4, cell, high);
           place(to.array as Float32Array, count * 4, other, flow);

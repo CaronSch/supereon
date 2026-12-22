@@ -114,6 +114,12 @@ test("a new world replaces the old one", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible({ timeout: 60_000 });
+  // A cell of the big grid that does not exist on the small one.
+  await page.evaluate(() => window.__supereon.planet!.flyTo(9000, "planet"));
+  await page.waitForTimeout(1500);
+  await page.getByLabel("The planet").click();
+  const cell = page.getByRole("region", { name: "Selected cell" });
+  await expect(cell).toBeVisible();
   await page.getByRole("button", { name: "New world" }).click();
   const dialog = page.getByRole("dialog", { name: "New world" });
   const card = dialog.getByRole("radiogroup", { name: "Kind of world" }).locator("label").nth(1);
@@ -125,5 +131,29 @@ test("a new world replaces the old one", async ({ page }) => {
   await expect(dialog).toBeHidden({ timeout: 60_000 });
   await expect(page.getByRole("heading", { name })).toBeVisible();
   await expect(page.getByText("Seed 7, 642 cells")).toBeVisible();
+  await expect(cell).toBeHidden();
+
+  // Two asteroids in ever earlier pasts: each one replaces the history after it, notices included.
+  await page.getByRole("slider", { name: "Speed" }).fill("61");
+  await expect.poll(() => year(page), { timeout: 60_000 }).toBeGreaterThan(3_000_000);
+  await page.getByLabel("The planet").click();
+  await cell.getByTitle("Show where this species lives").first().click();
+  const timeline = page.getByRole("slider", { name: "Timeline" });
+  const impact = page.getByRole("status").getByText("An asteroid 10 km across hit the planet.");
+  let before = Infinity;
+  for (const share of [0.5, 0.3]) {
+    const box = (await timeline.boundingBox())!;
+    await timeline.click({ position: { x: box.width * share, y: box.height / 2 } });
+    await expect(page.getByText("Paused")).toBeVisible({ timeout: 60_000 });
+    await cell.getByRole("button", { name: "Asteroid" }).click();
+    await cell.getByRole("button", { name: "Drop it here" }).click();
+    await page.keyboard.press("Space");
+    await expect(impact).toBeVisible();
+    await expect(impact).toHaveCount(1);
+    const now = await year(page);
+    expect(now).toBeLessThan(before);
+    before = now;
+  }
+  await expect(page.getByRole("alert")).toBeEmpty();
   expect(errors).toEqual([]);
 });

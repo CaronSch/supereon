@@ -25,6 +25,8 @@ import { clamp, createRandom, seedFrom } from "./random";
 import { Form, Motion, sample, type Sample } from "./sample";
 import { STEP_SECONDS, Swarm, type InstanceTarget } from "./swarm";
 
+export { scaleLabel } from "./sample";
+
 const START_DISTANCE = 58;
 /** Zooming out this far leaves the ecosystem. */
 const EXIT_DISTANCE = 185;
@@ -49,7 +51,7 @@ interface Stage {
   environment: Environment;
 }
 
-export const createEcosystemView: CreateEcosystemView = async (canvas) => {
+export const createEcosystemView: CreateEcosystemView = async (canvas, events) => {
   const renderer = new WebGPURenderer({ canvas, antialias: true });
   await renderer.init();
   renderer.toneMapping = NeutralToneMapping;
@@ -66,9 +68,8 @@ export const createEcosystemView: CreateEcosystemView = async (canvas) => {
 
   const uniforms = createSceneUniforms();
   const creatureMaterial = createCreatureMaterial(uniforms);
-  const exitListeners: (() => void)[] = [];
-  const pickListeners: ((species: number) => void)[] = [];
   let stage: Stage | null = null;
+  let watched: number | null = null;
   let leaving = false;
   let last = performance.now();
   let owed = 0;
@@ -81,7 +82,19 @@ export const createEcosystemView: CreateEcosystemView = async (canvas) => {
     stage = createStage(cell, world, metrics);
     leaving = false;
     owed = 0;
+    showWatched();
     frameCamera(stage);
+  }
+
+  function setWatched(species: number | null): void {
+    watched = species;
+    showWatched();
+  }
+
+  function showWatched(): void {
+    for (const { species, mesh } of stage?.herds ?? []) {
+      (mesh.userData as CreatureLook).highlight = species === watched ? 1 : 0;
+    }
   }
 
   function createStage(cell: CellDetail, world: WorldInfo, metrics: Metrics): Stage {
@@ -241,7 +254,7 @@ export const createEcosystemView: CreateEcosystemView = async (canvas) => {
 
   function checkExit(): void {
     const out = camera.position.distanceTo(controls.target) > EXIT_DISTANCE;
-    if (out && !leaving) exitListeners.forEach((listener) => listener());
+    if (out && !leaving) events.exit();
     leaving = out;
   }
 
@@ -275,12 +288,10 @@ export const createEcosystemView: CreateEcosystemView = async (canvas) => {
   canvas.addEventListener("pointerdown", onPointerDown);
   canvas.addEventListener("pointerup", onPointerUp);
 
-  /** Highlights the species under the cursor; a click on nothing clears the highlight. */
   function pick(x: number, y: number): void {
     if (!stage) return;
     const g = nearestGroup(stage, x, y);
-    stage.herds.forEach(({ mesh }, other) => ((mesh.userData as CreatureLook).highlight = other === g ? 1 : 0));
-    if (g !== null) pickListeners.forEach((listener) => listener(stage!.herds[g].species));
+    if (g !== null) events.pick(stage.herds[g].species);
   }
 
   function nearestGroup({ swarm, sample: { groups } }: Stage, x: number, y: number): number | null {
@@ -314,8 +325,7 @@ export const createEcosystemView: CreateEcosystemView = async (canvas) => {
 
   const view: EcosystemView = {
     setScene,
-    onExit: (callback) => void exitListeners.push(callback),
-    onPick: (callback) => void pickListeners.push(callback),
+    setWatched,
     stats: () => ({ fps, backend, creatures: stage?.swarm.count ?? 0 }),
     dispose() {
       void renderer.setAnimationLoop(null);

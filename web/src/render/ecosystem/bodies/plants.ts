@@ -60,7 +60,6 @@ function frond(
   droop: number,
   width: number,
   tint: Tint,
-  tip = blend(tint, [0.9, 0.9, 0.5, 0], 0.25),
 ): void {
   const c = Math.cos(angle);
   const s = Math.sin(angle);
@@ -79,6 +78,7 @@ function frond(
     middle.push([x, y, z]);
     right.push([x + s * half, y + half * 0.45, z - c * half]);
   }
+  const tip = blend(tint, [0.9, 0.9, 0.5, 0], 0.25);
   const paint = (t: number) => blend(shade(tint, 0.72), tip, t);
   builder.strip(left, middle, paint);
   builder.strip(middle, right, paint);
