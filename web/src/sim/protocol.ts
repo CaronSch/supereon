@@ -185,6 +185,8 @@ export interface SpeciesRecord {
 export type EventKind =
   | "transition"
   | "impact"
+  /** A large volcanic eruption veiled the sky. */
+  | "eruption"
   | "massExtinction"
   /** An observer found something worth a new feature; the page forwards it to the agent daemon. */
   | "trigger"

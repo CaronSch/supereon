@@ -3,7 +3,7 @@
 Small features for the agent loop, one per session. Run one with
 
 ```
-curl -H 'Content-Type: application/json' -d '{"item": "volcanic-winters"}' http://localhost:5174/backlog
+curl -H 'Content-Type: application/json' -d '{"item": "reefs"}' http://localhost:5174/backlog
 ```
 
 Each heading is `slug: Title`. Whoever builds an item removes it from this list.
@@ -13,12 +13,6 @@ Each heading is `slug: Title`. Whoever builds an item removes it from this list.
 Give every cell a yearly temperature swing that grows with latitude and with distance from liquid. A population suffers for the part of the swing outside its thermal niche. Presets set the axial tilt; a tidally locked world has none.
 
 Seen in: mean `tempTolerance` rises towards the poles; an earth run with the tilt set to 0 ends with different `livingSpecies`.
-
-## volcanic-winters: Volcanic winters
-
-Rare large eruptions, drawn from the seeded random numbers, cool the world for some thousand years and add CO₂. Presets set the rate. Each one appears in the event log.
-
-Seen in: `run --json` prints dips in `meanTemperature` that recover; a new event code `volcanicWinter`.
 
 ## sexual-selection: Mates choose colour
 

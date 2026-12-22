@@ -61,6 +61,7 @@ export const BIOME_NAMES: Record<Biome, string> = {
 export const EVENT_KINDS: Record<EventKind, { name: string; colour: string }> = {
   transition: { name: "Transition", colour: "#8fd0a4" },
   impact: { name: "Impact", colour: "#ff9a62" },
+  eruption: { name: "Eruption", colour: "#e3c75a" },
   massExtinction: { name: "Mass extinction", colour: "#ef6a6a" },
   trigger: { name: "Observation", colour: "#9aa7b4" },
   feature: { name: "New feature", colour: "#86b8f2" },

@@ -10,6 +10,7 @@ pub enum Purpose {
     Founding = 2,
     Evolution = 3,
     Impact = 4,
+    Eruption = 5,
 }
 
 pub struct Rng {

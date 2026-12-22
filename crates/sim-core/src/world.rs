@@ -23,6 +23,15 @@ const BAR_PER_GT: f64 = 4.7e-7;
 const SISTER_DISTANCE2: f32 = 1.0;
 /// Share of dead biomass that ends up as reduced gas when there is no oxidant.
 const FERMENTED: f64 = 0.03;
+/// Large eruptions per Myr for each Gt C per year that a planet's volcanoes release; on Earth one
+/// every five Myr.
+const ERUPTIONS_PER_MYR: f64 = 1.25;
+/// Share of sunlight that the smallest large eruption blocks; the largest block up to eight times
+/// as much. Most are small: more than half block less than twice the least.
+const ERUPTION_VEIL: f64 = 0.03;
+/// An eruption releases as much carbon as the planet's volcanoes do in this many years, per unit
+/// of its veil.
+const ERUPTION_CARBON_YEARS: f64 = 5e5;
 
 pub struct World {
     pub(crate) preset: Preset,
@@ -38,7 +47,7 @@ pub struct World {
     pub(crate) transitions: Vec<String>,
     pub(crate) actions: Vec<LoggedAction>,
     pub(crate) observers: Observers,
-    /// Share of sunlight blocked in the wake of impacts.
+    /// Share of sunlight blocked in the wake of impacts and eruptions.
     pub(crate) dust: f64,
     /// m².
     pub(crate) cell_area: f64,
@@ -212,6 +221,7 @@ impl World {
             }
         }
         if year.is_multiple_of(CLIMATE_YEARS) {
+            self.erupt();
             let dust = std::mem::take(&mut self.dust);
             self.climate
                 .relax_bands(&self.preset, &self.air, year, dust);
@@ -532,8 +542,70 @@ impl World {
         let text = format!("An asteroid {diameter_km:.0} km across hit the planet.");
         self.record(EventKind::Impact, "asteroid".to_owned(), text);
     }
+
+    /// Rarely, a large eruption veils the sky, which cools the planet for some ten thousand years,
+    /// and adds carbon to the air, which warms it for longer. Planets whose volcanoes release more
+    /// carbon erupt more often.
+    fn erupt(&mut self) {
+        let geology = &self.preset.geology;
+        let chance = ERUPTIONS_PER_MYR * geology.volcanic_carbon * CLIMATE_YEARS as f64 / 1e6;
+        let mut rng = Rng::new(self.seed, Purpose::Eruption).at(self.step, 0);
+        if rng.uniform() as f64 >= chance {
+            return;
+        }
+        let size = rng.uniform();
+        let veil = ERUPTION_VEIL * exp2(3.0 * size * size) as f64;
+        // Shared between the air and the oceans, like the carbon the volcanoes always release.
+        let years = ERUPTION_CARBON_YEARS * veil;
+        self.air.carbon +=
+            geology.volcanic_carbon * years * BAR_PER_GT * self.preset.planet.gravity as f64
+                / geology.carbon_buffer;
+        self.dust = (self.dust + veil).min(0.5);
+        let text = format!(
+            "A great volcanic eruption veiled the sky, blocking {:.0}% of the sunlight.",
+            veil * 100.0
+        );
+        self.record(EventKind::Eruption, "volcanicWinter".to_owned(), text);
+    }
 }
 
 fn max_f64(a: f64, b: f64) -> f64 {
     if a > b { a } else { b }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eruptions_follow_the_volcanic_carbon_and_most_are_small() {
+        let mut world = World::new(Preset::find("earth").unwrap(), 1, 1);
+        let carbon = world.air.carbon;
+        let mut veils = vec![];
+        // A thousand Myr of climate updates, without the steps in between.
+        for update in 0..100_000 {
+            world.step = update * CLIMATE_YEARS / STEP_YEARS;
+            world.dust = 0.0;
+            world.erupt();
+            if world.dust > 0.0 {
+                veils.push(world.dust);
+            }
+        }
+        // Earth's volcanoes release 0.16 Gt C per year: about 200 eruptions.
+        assert!(
+            (150..250).contains(&veils.len()),
+            "{} eruptions",
+            veils.len()
+        );
+        assert!(veils.iter().all(|v| (0.03..0.24).contains(v)), "{veils:?}");
+        let small = veils.iter().filter(|&&v| v < 0.06).count();
+        assert!(
+            2 * small > veils.len(),
+            "{small} of {} are small",
+            veils.len()
+        );
+        // Each one adds some ten thousand years' worth of volcanic carbon.
+        let added = (world.air.carbon - carbon) / veils.len() as f64;
+        assert!((1e-5..1e-4).contains(&added), "{added} bar per eruption");
+    }
 }

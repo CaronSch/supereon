@@ -13,6 +13,8 @@ pub enum EventKind {
     #[default]
     Transition,
     Impact,
+    /// A large volcanic eruption that veils the sky.
+    Eruption,
     MassExtinction,
     /// Something worth a new feature; forwarded to the agent daemon.
     Trigger,
