@@ -430,8 +430,9 @@ pub fn step_cell(
         let from = &old[newcomer as usize / SLOTS];
         let slot = newcomer as usize % SLOTS;
         let mut settler = from.slots[slot];
-        // Each neighbour has its turn every sixth step, with the migrants of all six.
-        settler.biomass = 6.0 * from.emigrants[slot];
+        // Exactly what the neighbour sent this step. What no cell takes in dies on the way, and
+        // rafts carry some of those.
+        settler.biomass = from.emigrants[slot];
         let r = rate(&settler);
         if r.flow(settler.biomass) >= too_few
             && web.growth(&r, settler.energy) > 1.0

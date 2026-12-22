@@ -30,7 +30,7 @@ struct Header {
     step: u64,
     bands: Vec<f64>,
     air: Air,
-    dust: f64,
+    dimming: f64,
     living: Vec<Option<SpeciesRecord>>,
     extinct: Vec<SpeciesRecord>,
     next_id: u32,
@@ -108,7 +108,7 @@ impl World {
             step: self.step,
             bands: self.climate.bands.clone(),
             air: self.air,
-            dust: self.dust,
+            dimming: self.dust,
             living: self.species.living.clone(),
             extinct: self.species.extinct.clone(),
             next_id: self.species.next_id,
@@ -239,7 +239,7 @@ impl World {
             transitions: header.transitions,
             actions: header.actions,
             observers: header.observers,
-            dust: header.dust,
+            dust: header.dimming,
         };
         Ok(Self::from_parts(parts, grid))
     }

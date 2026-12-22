@@ -1,8 +1,8 @@
 import type { Frame, SimClient, SimEvent, SimStatus, WorldInfo } from "./protocol";
 import type { Commands, FromWorker, ToWorker } from "./worker";
 
-/** Cores left for the page, the GPU process and the system. */
-const SPARE_CORES = 2;
+/** Share of cores to step on. A step ends when its slowest thread does, so slow cores do harm. */
+const CORE_SHARE = 0.7;
 
 export interface WorkerSimClient extends SimClient {
   /** Whether a stored world was found at startup; `onWorld` has then fired. */
@@ -93,7 +93,7 @@ export function createSimClient(): WorkerSimClient {
   };
   worker.onerror = (event) => errors.emit(`The simulation worker failed: ${event.message}`);
 
-  const started = call("start", Math.max(1, navigator.hardwareConcurrency - SPARE_CORES)).catch((error: Error) => {
+  const started = call("start", Math.ceil(navigator.hardwareConcurrency * CORE_SHARE)).catch((error: Error) => {
     errors.emit(`The simulation could not start: ${error.message}`);
     return false;
   });

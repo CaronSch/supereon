@@ -32,7 +32,7 @@
     "silicateWeathering": 0.06,
     "carbonReferenceBar": 0.004,
     "carbonBuffer": 40,
-    "burial": 0.0015,
+    "burial": 0.0025,
     "reducedLifetimeYr": 10000,
     "reducedBurning": 0.5,
     "chemicalEnergy": 0.015

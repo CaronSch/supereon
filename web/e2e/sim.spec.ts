@@ -9,11 +9,14 @@ async function open(page: Page): Promise<boolean> {
   return page.evaluate(() => window.sim.client.resumed());
 }
 
-const newWorld = (page: Page, level: number) =>
-  page.evaluate(async (level) => {
-    const world = await window.sim.client.newWorld({ preset: "earth", seed: 1, level });
-    return { cellCount: world.cellCount, positions: world.positions.length };
-  }, level);
+const newWorld = (page: Page, level: number, preset = "earth") =>
+  page.evaluate(
+    async (options) => {
+      const world = await window.sim.client.newWorld({ ...options, seed: 1 });
+      return { cellCount: world.cellCount, positions: world.positions.length };
+    },
+    { preset, level },
+  );
 
 const hash = (page: Page) => page.evaluate(() => window.sim.client.stateHash());
 const errors = (page: Page) => page.evaluate(() => window.sim.seen.errors);
@@ -39,21 +42,28 @@ async function seek(page: Page, year: number): Promise<void> {
   expect(reached).toBe(year);
 }
 
-test("the browser and native builds give the same state @hash", async ({ page }) => {
-  const steps = 2000;
-  const args = ["hash", "--preset", "earth", "--seed", "1", "--level", "3", "--steps", String(steps)];
-  const native = execFileSync("cargo", ["run", "--quiet", "--release", "-p", "sim-cli", "--", ...args], {
-    cwd: ROOT,
-    encoding: "utf8",
-  }).trim();
+test("the browser and native builds give the same state for every preset @hash", async ({ page }) => {
+  const steps = 1500;
+  const level = 3;
+  const native = (preset: string) => {
+    const args = ["hash", "--preset", preset, "--seed", "1", "--level", String(level), "--steps", String(steps)];
+    return execFileSync("cargo", ["run", "--quiet", "--release", "-p", "sim-cli", "--", ...args], {
+      cwd: ROOT,
+      encoding: "utf8",
+    }).trim();
+  };
 
   expect(await open(page)).toBe(false);
-  expect(await newWorld(page, 3)).toEqual({ cellCount: 642, positions: 3 * 642 });
-  const wasm = await page.evaluate(async (steps) => {
-    for (let i = 0; i < steps; i++) window.sim.client.stepOnce();
-    return window.sim.client.stateHash();
-  }, steps);
-  expect(wasm).toBe(native);
+  const presets = await page.evaluate(async () => (await window.sim.client.presets()).map((preset) => preset.id));
+  expect(presets).toHaveLength(6);
+  for (const preset of presets) {
+    expect(await newWorld(page, level, preset)).toEqual({ cellCount: 642, positions: 3 * 642 });
+    const wasm = await page.evaluate(async (steps) => {
+      for (let i = 0; i < steps; i++) window.sim.client.stepOnce();
+      return window.sim.client.stateHash();
+    }, steps);
+    expect(wasm, preset).toBe(native(preset));
+  }
 });
 
 test("rewinding and playing on repeats history, until the past is changed", async ({ page }) => {

@@ -104,7 +104,7 @@ fn snapshots_from_builds_with_fewer_fields_load() {
     let length = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
     let header = std::str::from_utf8(&bytes[12..12 + length]).unwrap();
     let old = header
-        .replace("\"dust\"", "\"dusk\"")
+        .replace("\"dimming\"", "\"dimness\"")
         .replace("[\"hue\"", "[\"hux\"");
     assert_ne!(old, header);
     let old = [&bytes[..12], old.as_bytes(), &bytes[12 + length..]].concat();
