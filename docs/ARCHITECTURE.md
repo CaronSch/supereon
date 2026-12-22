@@ -13,13 +13,24 @@ presets/*.json     world definitions; data, not code
 agents/            daemon, prompts and gates of the LLM feature loop
 ```
 
+## Setup
+
+macOS or Linux with [rustup](https://rustup.rs) (it installs the pinned nightly by itself), [bun](https://bun.sh), Node 23.6 or newer, `just`, binaryen (for `wasm-opt`) and the wasm-bindgen command line tool in the version that `crates/sim-wasm/Cargo.toml` names:
+
+```
+brew install just binaryen
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+```
+
+Then `just dev`. The agent loop also needs `claude` or `omp`, logged in. The browser gates need Playwright's Chromium: `cd web && bunx playwright install chromium`.
+
 ## Commands
 
 | Command | Use |
 |---|---|
 | `just check` | Formatting, lints, unit tests, type checks. Under 30 s. |
 | `just wasm` | Build `sim-wasm` into `web/src/sim/pkg`. |
-| `just dev` | Build wasm if needed, then serve the page on http://localhost:5173. |
+| `just dev` | Build the wasm package, then serve the page on http://localhost:5173. |
 | `just daemon` | Run the agent daemon on http://localhost:5174. `just daemon omp` uses omp instead of Claude Code. |
 | `just gates <base>` | Run every gate on the current branch, compared with `<base>`. |
 | `cargo run --release -p sim-cli -- run --preset earth --seed 1 --myr 50 --level 3 --json` | Headless run. |
@@ -29,7 +40,7 @@ agents/            daemon, prompts and gates of the LLM feature loop
 A run is identified by (build, preset, seed, level, action log) and must be bit-identical on every machine, thread count and target.
 
 - A step reads only the previous step's state and writes a second buffer.
-- Random numbers come from ChaCha8 keyed by seed, with one stream per (step, cell).
+- Random numbers come from ChaCha8 keyed by seed and purpose, with one stream per (step, cell).
 - No `f32::exp`, `f64::powf` and friends: they call the platform's maths library. Use `sim_core::math`. Clippy enforces this.
 - No `f32::min`/`max`: their result for ±0 may differ between targets. Use `math::min`/`math::max`.
 - New species, joins and extinctions are applied in (cell, slot) order after the parallel part.
@@ -61,6 +72,10 @@ world.info() -> &Preset; world.grid() -> &Grid; world.elevation() -> &[f32]
 Preset::builtin() -> Vec<Preset>              // presets/*.json, embedded at build time
 Preset::from_json(&str) -> Result<Preset, _>
 ```
+
+One step runs in this order: logged actions, climate (every 10 steps), then for every cell in parallel (`ecology.rs`) migration, the food web, local extinction, newcomers and mutants, and finally names for new species, the exchange of gases, the species census (every 10 steps) and the observers (every 1,000).
+
+The food web works in *activity*, biomass times the local pace of life, so that warmth changes how fast things happen and how much biomass there is, but not who eats whom.
 
 All JSON uses camelCase and matches `web/src/sim/protocol.ts`.
 

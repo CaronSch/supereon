@@ -9,7 +9,7 @@ check:
     cargo clippy --workspace --all-targets --quiet -- -D warnings
     cargo test --workspace --quiet
     just wasm
-    cd web && bun run check
+    cd web && bun install --frozen-lockfile --silent && bun run check
     web/node_modules/.bin/tsc -p agents/tsconfig.json
     node --test "agents/**/*.test.ts"
 
@@ -20,7 +20,7 @@ wasm:
 # Serve the page on http://localhost:5173.
 dev:
     just wasm
-    cd web && bun install --silent && bun run dev
+    cd web && bun install --frozen-lockfile --silent && bun run dev
 
 # Run the agent daemon on http://localhost:5174, with the coding agent "claude" or "omp".
 daemon agent="claude":

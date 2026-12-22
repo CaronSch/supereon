@@ -63,7 +63,8 @@ const FOUNDER_SHARE: f32 = 0.02;
 
 /// Mean number of mutants per step for a population with a generation time of a year.
 const MUTANTS: f32 = 0.01;
-/// Chance per cell and step that colonists arrive from anywhere on the planet.
+/// Chance per cell and step that colonists arrive from anywhere on the planet. They are so few that
+/// they are not taken off the population they come from.
 const RAFTING: f32 = 2e-4;
 
 /// Everything a cell step reads besides the cells themselves.
@@ -430,8 +431,7 @@ pub fn step_cell(
         let from = &old[newcomer as usize / SLOTS];
         let slot = newcomer as usize % SLOTS;
         let mut settler = from.slots[slot];
-        // Exactly what the neighbour sent this step. What no cell takes in dies on the way, and
-        // rafts carry some of those.
+        // Exactly what the neighbour sent this step. What no cell takes in dies on the way.
         settler.biomass = from.emigrants[slot];
         let r = rate(&settler);
         if r.flow(settler.biomass) >= too_few
