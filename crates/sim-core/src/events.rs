@@ -49,7 +49,7 @@ pub struct LoggedAction {
 
 /// Years between observations.
 pub const OBSERVE_YEARS: u64 = 1_000_000;
-/// Diversity is stuck when it stays within a tenth of its mean for this long.
+/// Diversity is stuck when it changes by less than a tenth for this many observations.
 const STAGNATION: usize = 50;
 /// The same trigger does not fire again for this long.
 const TRIGGER_PAUSE_YEARS: u64 = 100_000_000;
@@ -105,7 +105,7 @@ impl Observers {
             .fold((u32::MAX, 0), |(l, h), &d| (l.min(d), h.max(d)));
         if self.diversity.len() == STAGNATION
             && high > 0
-            && (high - low) as f32 <= 0.2 * (high + low) as f32 / 2.0
+            && (high - low) as f32 <= 0.1 * high as f32
         {
             trigger(
                 "stagnantDiversity",

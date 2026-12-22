@@ -443,7 +443,15 @@ pub fn step_cell(
     }
 
     mutate(
-        ctx, index, out, &rate_of, &web, media, &mut rng, namings, rate,
+        ctx,
+        index,
+        out,
+        &mut rate_of,
+        &web,
+        media,
+        &mut rng,
+        namings,
+        rate,
     );
 
     for i in 0..out.len() {
@@ -563,7 +571,7 @@ fn mutate(
     ctx: &Context,
     index: usize,
     out: &mut Cell,
-    rate_of: &[Rates; SLOTS],
+    rate_of: &mut [Rates; SLOTS],
     web: &FoodWeb,
     media: u8,
     rng: &mut Rng,
@@ -580,7 +588,6 @@ fn mutate(
         means[i] = MUTANTS * pace[p.medium as usize] * exp10(-p.traits.log_mass * (1.0 / 16.0));
         total += means[i];
     }
-    let mut parent_rates = *rate_of;
     for _ in 0..rng.poisson(total) {
         let mut left = rng.uniform() * total;
         let mut parent = 0;
@@ -595,7 +602,7 @@ fn mutate(
         let growth = web.growth(&r, mutant.energy);
         // A mutant that arises once can still die out by chance: with an advantage of s, a lineage
         // establishes itself with a probability of about 2s.
-        let resident = web.growth(&parent_rates[parent], out.slots[parent].energy);
+        let resident = web.growth(&rate_of[parent], out.slots[parent].energy);
         let advantage = growth / max(resident, 1.0);
         if advantage <= 1.0 || rng.uniform() * advantage >= 2.0 * (advantage - 1.0) {
             continue;
@@ -616,7 +623,7 @@ fn mutate(
             }
         } else {
             out.slots[parent] = mutant;
-            parent_rates[parent] = r;
+            rate_of[parent] = r;
             if ctx
                 .scale
                 .distance2(&mutant.traits, &ctx.origins[species as usize])
