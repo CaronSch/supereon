@@ -1,7 +1,7 @@
 <script lang="ts">
   import { scaleLabel } from "../render/ecosystem/view";
   import type { CellDetail } from "../sim/protocol";
-  import { celsius, count, density, digits, mass, percent, place } from "./format";
+  import { celsius, count, density, digits, mass, place } from "./format";
   import { BIOME_NAMES, ENERGY_COLOURS, energyName, MEDIUM_PHRASES } from "./labels";
   import type { Session } from "./session.svelte";
 
