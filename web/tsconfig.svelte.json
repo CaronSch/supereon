@@ -1,0 +1,6 @@
+{
+  // For svelte-check. Plain tsc and most editors refuse to run content mappers.
+  "extends": "./tsconfig.json",
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
+  "include": ["src/**/*.ts", "src/**/*.svelte", "e2e/**/*.ts", "vite.config.ts", "playwright.config.ts"]
+}

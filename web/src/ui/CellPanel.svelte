@@ -35,7 +35,7 @@
   <dl class="stats">
     <div><dt>Temperature</dt><dd>{celsius(cell.temperature)}</dd></div>
     <div><dt>Rain</dt><dd>{digits(cell.precipitation)} m/yr</dd></div>
-    <div><dt>Light</dt><dd>{cell.light.toFixed(1)} × Earth</dd></div>
+    <div><dt>Light</dt><dd>{digits(cell.light)} × Earth</dd></div>
     <div><dt>{cell.elevation < 0 ? "Depth" : "Height"}</dt><dd>{count(Math.abs(cell.elevation))} m</dd></div>
   </dl>
 

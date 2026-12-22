@@ -13,6 +13,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
-  "include": ["src/**/*.ts", "src/**/*.svelte", "e2e/**/*.ts", "vite.config.ts", "playwright.config.ts"]
+  "include": ["src/**/*.ts", "e2e/**/*.ts", "vite.config.ts", "playwright.config.ts"]
 }
