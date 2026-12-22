@@ -29,6 +29,7 @@
   },
   "geology": {
     "volcanicCarbon": 0.15,
+    "eruptionVeil": 0.03,
     "volcanicReductant": 0.08,
     "oxidativeWeathering": 0.12,
     "oxidantReferenceBar": 0.21,

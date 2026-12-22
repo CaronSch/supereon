@@ -26,9 +26,6 @@ const FERMENTED: f64 = 0.03;
 /// Large eruptions per Myr for each Gt C per year that a planet's volcanoes release; on Earth one
 /// every five Myr.
 const ERUPTIONS_PER_MYR: f64 = 1.25;
-/// Share of sunlight that the smallest large eruption blocks; the largest block up to eight times
-/// as much. Most are small: more than half block less than twice the least.
-const ERUPTION_VEIL: f64 = 0.03;
 /// An eruption releases as much carbon as the planet's volcanoes do in this many years, per unit
 /// of its veil.
 const ERUPTION_CARBON_YEARS: f64 = 5e5;
@@ -553,8 +550,9 @@ impl World {
         if rng.uniform() as f64 >= chance {
             return;
         }
+        // Most are small: more than half block less than twice the least.
         let size = rng.uniform();
-        let veil = ERUPTION_VEIL * exp2(3.0 * size * size) as f64;
+        let veil = geology.eruption_veil * exp2(3.0 * size * size) as f64;
         // Shared between the air and the oceans, like the carbon the volcanoes always release.
         let years = ERUPTION_CARBON_YEARS * veil;
         self.air.carbon +=

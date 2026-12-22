@@ -111,6 +111,10 @@ pub struct Gas {
 #[serde(rename_all = "camelCase", default)]
 pub struct Geology {
     pub volcanic_carbon: f64,
+    /// Share of sunlight that the smallest large eruption blocks; the largest block up to eight
+    /// times as much. Cooling is harder to bear where the solvent is liquid in a narrow range.
+    #[serde(default = "earthly_eruption_veil")]
+    pub eruption_veil: f64,
     /// Volcanic gases that use up oxidant.
     pub volcanic_reductant: f64,
     /// Oxidant made without life, e.g. by sunlight in the upper atmosphere.
@@ -131,6 +135,11 @@ pub struct Geology {
     pub reduced_burning: f64,
     /// Mean chemical energy at vents and in rocks, in kg C fixable per m² and year.
     pub chemical_energy: f32,
+}
+
+/// For worlds saved before presets had their own.
+fn earthly_eruption_veil() -> f64 {
+    0.03
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
