@@ -1,0 +1,157 @@
+import { execFileSync } from "node:child_process";
+import { expect, type Page, test } from "@playwright/test";
+
+const ROOT = new URL("../..", import.meta.url).pathname;
+
+async function open(page: Page): Promise<boolean> {
+  await page.goto("/e2e/sim.html");
+  await page.waitForFunction(() => "sim" in window);
+  return page.evaluate(() => window.sim.client.resumed());
+}
+
+const newWorld = (page: Page, level: number) =>
+  page.evaluate(async (level) => {
+    const world = await window.sim.client.newWorld({ preset: "earth", seed: 1, level });
+    return { cellCount: world.cellCount, positions: world.positions.length };
+  }, level);
+
+const hash = (page: Page) => page.evaluate(() => window.sim.client.stateHash());
+const errors = (page: Page) => page.evaluate(() => window.sim.seen.errors);
+const status = (page: Page) => page.evaluate(() => window.sim.seen.status!);
+
+/** Plays at full speed until at least `year`, pauses, and returns the year reached. */
+async function playPast(page: Page, year: number): Promise<number> {
+  await page.evaluate(() => {
+    window.sim.client.setSpeed(Infinity);
+    window.sim.client.play();
+  });
+  await page.waitForFunction((year) => window.sim.seen.year >= year, year);
+  return page.evaluate(async () => {
+    window.sim.client.pause();
+    const cell = await window.sim.client.cellDetail(0);
+    return cell.year;
+  });
+}
+
+async function seek(page: Page, year: number): Promise<void> {
+  await page.evaluate((year) => window.sim.client.seek(year), year);
+  const reached = await page.evaluate(async () => (await window.sim.client.cellDetail(0)).year);
+  expect(reached).toBe(year);
+}
+
+test("the browser and native builds give the same state @hash", async ({ page }) => {
+  const steps = 2000;
+  const args = ["hash", "--preset", "earth", "--seed", "1", "--level", "3", "--steps", String(steps)];
+  const native = execFileSync("cargo", ["run", "--quiet", "--release", "-p", "sim-cli", "--", ...args], {
+    cwd: ROOT,
+    encoding: "utf8",
+  }).trim();
+
+  expect(await open(page)).toBe(false);
+  expect(await newWorld(page, 3)).toEqual({ cellCount: 642, positions: 3 * 642 });
+  const wasm = await page.evaluate(async (steps) => {
+    for (let i = 0; i < steps; i++) window.sim.client.stepOnce();
+    return window.sim.client.stateHash();
+  }, steps);
+  expect(wasm).toBe(native);
+});
+
+test("rewinding and playing on repeats history, until the past is changed", async ({ page }) => {
+  await open(page);
+  await newWorld(page, 2);
+  await playPast(page, 2_000_000);
+  await page.evaluate(() => window.sim.client.triggerAsteroid(40, 60));
+  const middle = await playPast(page, 5_000_000);
+  const middleHash = await hash(page);
+  const end = await playPast(page, 21_000_000);
+  const endHash = await hash(page);
+  await expect.poll(async () => (await status(page)).snapshotYears).toEqual([0, 10_000_000, 20_000_000]);
+
+  await seek(page, middle);
+  expect(await hash(page)).toBe(middleHash);
+  expect(await status(page)).toMatchObject({ playing: false, seeking: null, presentYear: end });
+  await seek(page, end);
+  expect(await hash(page)).toBe(endHash);
+
+  await seek(page, 1_000_000);
+  await page.evaluate(() => window.sim.client.triggerAsteroid(100, 60));
+  await expect.poll(async () => (await status(page)).snapshotYears).toEqual([0]);
+  expect((await status(page)).presentYear).toBe(1_000_000);
+  // Reaching the old middle on the new timeline: the first asteroid no longer falls.
+  await playPast(page, middle);
+  await seek(page, middle);
+  const changed = await hash(page);
+  expect(changed).not.toBe(middleHash);
+  await seek(page, 500_000);
+  await seek(page, middle);
+  expect(await hash(page)).toBe(changed);
+  expect(await errors(page)).toEqual([]);
+});
+
+test("the world survives a reload with a new feature", async ({ page }) => {
+  await open(page);
+  await newWorld(page, 2);
+  await playPast(page, 1_000_000);
+  await page.evaluate(() => {
+    window.sim.client.setSpeed(20_000);
+    window.sim.client.play();
+  });
+  const saved = await page.evaluate(async () => {
+    const { client } = window.sim;
+    await client.prepareReload({ id: "volcanoes", title: "Volcanoes" });
+    return { year: (await client.cellDetail(0)).year, hash: await client.stateHash() };
+  });
+
+  await page.reload();
+  await page.waitForFunction(() => "sim" in window);
+  expect(await page.evaluate(() => window.sim.client.resumed())).toBe(true);
+  await expect.poll(async () => (await status(page)).playing).toBe(true);
+  expect(await status(page)).toMatchObject({ targetSpeed: 20_000, snapshotYears: [saved.year] });
+  const feature = await page.evaluate(async () => (await window.sim.client.events()).at(-1));
+  expect(feature).toMatchObject({ kind: "feature", year: saved.year });
+  await page.waitForFunction((year) => window.sim.seen.year > year, saved.year);
+  await seek(page, saved.year);
+  expect(await errors(page)).toEqual([]);
+
+  // A plain reload carries on too, paused.
+  await page.reload();
+  await page.waitForFunction(() => "sim" in window);
+  expect(await page.evaluate(() => window.sim.client.resumed())).toBe(true);
+  expect(await status(page)).toMatchObject({ playing: false, presentYear: saved.year });
+});
+
+test("the clock keeps the requested speed", async ({ page }) => {
+  await open(page);
+  await newWorld(page, 2);
+  await page.evaluate(() => {
+    window.sim.client.setSpeed(100_000);
+    window.sim.client.play();
+  });
+  await page.waitForTimeout(2500);
+  const { achievedSpeed } = await status(page);
+  expect(achievedSpeed).toBeGreaterThan(95_000);
+  expect(achievedSpeed).toBeLessThan(105_000);
+});
+
+// E2E_THREADS=4,8,12 compares thread counts; by default the client picks.
+for (const threadCount of process.env.E2E_THREADS?.split(",").map(Number) ?? [null]) {
+  test(`full speed on the full grid, ${threadCount ?? "default"} threads @speed`, async ({ page }) => {
+    if (threadCount !== null) {
+      await page.addInitScript((cores) => {
+        Object.defineProperty(navigator, "hardwareConcurrency", { value: cores });
+      }, threadCount + 2);
+    }
+    await open(page);
+    expect(await newWorld(page, 5)).toMatchObject({ cellCount: 10_242 });
+    await page.evaluate(() => {
+      window.sim.client.setSpeed(Infinity);
+      window.sim.client.play();
+    });
+    await page.waitForTimeout(6000);
+    const { stepsPerSecond, threads } = await status(page);
+    const { frames, year } = await page.evaluate(() => window.sim.seen);
+    console.log(`level 5: ${stepsPerSecond.toFixed(0)} steps/s with ${threads} threads; year ${year}, ${frames} frames in 6 s`);
+    expect(stepsPerSecond).toBeGreaterThan(0);
+    expect(await errors(page)).toEqual([]);
+  });
+}
