@@ -1,0 +1,203 @@
+:root {
+  --space: #07090c;
+  --panel: rgb(16 20 25 / 0.86);
+  --raised: rgb(255 255 255 / 0.06);
+  --pressed: rgb(255 255 255 / 0.12);
+  --line: rgb(255 255 255 / 0.1);
+  --text: #e9e6dd;
+  --muted: #a3a9ae;
+  --cursor: #ffb35c;
+  --bad: #ef6a6a;
+  --gap: 12px;
+  color-scheme: dark;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--space);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+}
+
+h2,
+h3,
+p,
+dl,
+dd,
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+}
+
+h2 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+h3 {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--raised);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+button:hover:not(:disabled) {
+  background: var(--pressed);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button[aria-pressed="true"],
+button.primary {
+  background: var(--text);
+  border-color: var(--text);
+  color: #14181c;
+}
+
+button[aria-pressed="true"]:hover:not(:disabled),
+button.primary:hover:not(:disabled) {
+  background: #fff;
+}
+
+button.bare {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+button.close {
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+
+button.close:hover {
+  color: var(--text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--cursor);
+  outline-offset: 1px;
+}
+
+input[type="range"] {
+  accent-color: var(--text);
+  margin: 0;
+  height: 18px;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  backdrop-filter: blur(10px);
+  padding: 12px 14px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.taxon {
+  font-style: italic;
+}
+
+/* Label on the left, number on the right. */
+.facts {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 12px;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  text-align: right;
+}
+
+/* A row of small figures, each under its label. */
+.stats {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stats div {
+  white-space: nowrap;
+}
+
+.stats dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.swatch {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.2) transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .appear {
+    animation: appear 0.18s ease-out;
+  }
+
+  @keyframes appear {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+}
