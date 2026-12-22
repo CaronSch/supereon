@@ -8,7 +8,7 @@ check:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --quiet -- -D warnings
     cargo test --workspace --quiet
-    [ -d web/src/sim/pkg ] || just wasm
+    just wasm
     cd web && bun run check
     web/node_modules/.bin/tsc -p agents/tsconfig.json
     node --test "agents/**/*.test.ts"
@@ -19,7 +19,7 @@ wasm:
 
 # Serve the page on http://localhost:5173.
 dev:
-    [ -d web/src/sim/pkg ] || just wasm
+    just wasm
     cd web && bun install --silent && bun run dev
 
 # Run the agent daemon on http://localhost:5174.

@@ -1,5 +1,17 @@
 {
-  "protected": ["agents/", "clippy.toml", "rust-toolchain.toml", "web/playwright.config.ts"],
+  "protected": [
+    "agents/",
+    "clippy.toml",
+    "crates/sim-core/tests/replay.rs",
+    "crates/sim-wasm/build.sh",
+    "justfile",
+    "rust-toolchain.toml",
+    "web/bun.lock",
+    "web/package.json",
+    "web/playwright.config.ts",
+    "web/tsconfig.json",
+    "web/vite.config.ts"
+  ],
   "addOnly": ["web/e2e/"],
   "acceptanceTimeoutSeconds": 120,
   "gateTimeoutMinutes": 10,

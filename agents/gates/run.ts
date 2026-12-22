@@ -3,13 +3,13 @@
  * One line per gate, then a JSON summary as the last line. The daemon runs this file from the main
  * checkout with --repo pointing at the agent's worktree, so an agent cannot weaken its own gates.
  */
-import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import { checkHistory, finalMetrics, lifeProblem, parseChanges, speedProblem } from "./decide.ts";
+import { checkHistory, finalMetrics, lifeProblem, oldCodeProblem, parseChanges, speedProblem } from "./decide.ts";
 import { exec, git, killActive, lines, must, tail } from "./exec.ts";
 
 interface Gate {
@@ -31,6 +31,8 @@ export interface GateResult {
 
 export interface Summary {
   ok: boolean;
+  /** The commit that was tested. */
+  commit: string;
   gates: GateResult[];
 }
 
@@ -50,7 +52,9 @@ if (!flags.base) {
 
 const config = JSON.parse(await readFile(join(import.meta.dirname, "config.json"), "utf8"));
 const repo = await git(flags.repo, "rev-parse", "--show-toplevel");
-const base = await git(repo, "merge-base", flags.base, "HEAD");
+const commit = await git(repo, "rev-parse", "HEAD");
+const base = await git(repo, "merge-base", flags.base, commit);
+const uncommitted = await git(repo, "status", "--porcelain");
 const shared = join(dirname(await git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")), ".worktrees");
 const baseRepo = join(shared, "gate-base");
 const scratch = await mkdtemp(join(tmpdir(), "supereon-gates-"));
@@ -68,9 +72,12 @@ function once<T>(make: () => Promise<T>): () => Promise<T> {
 }
 
 async function installWeb(options: typeof here): Promise<void> {
-  if (existsSync(join(options.cwd, "web/package.json"))) {
-    await must("bun", ["install", "--frozen-lockfile"], { ...options, cwd: join(options.cwd, "web") });
-  }
+  await must("bun", ["install", "--frozen-lockfile"], { ...options, cwd: join(options.cwd, "web") });
+}
+
+async function buildWeb(options: typeof here): Promise<void> {
+  await installWeb(options);
+  await must("just", ["wasm"], options);
 }
 
 const baseCheckout = once(async () => {
@@ -98,32 +105,30 @@ async function buildCli(options: typeof here, name: string): Promise<string> {
   return copy;
 }
 
-const prepareWeb = once(async () => {
-  await installWeb(here);
-  await must("just", ["wasm"], here);
-});
+const prepareWeb = once(() => buildWeb(here));
 
-/** Also gives the path of the acceptance check to the gate that runs it. */
+/** Also gives the files of the acceptance check to the gate that runs it. */
 const history = once(async () => {
-  const commits = lines(await git(repo, "rev-list", "--reverse", "--first-parent", `${base}..HEAD`));
+  const commits = lines(await git(repo, "rev-list", "--reverse", "--first-parent", `${base}..${commit}`));
   const changes = await Promise.all(
-    commits.map(async (commit) =>
-      parseChanges(await git(repo, "diff", "--name-status", "--no-renames", `${commit}^`, commit)),
+    commits.map(async (id) =>
+      parseChanges(await git(repo, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", `${id}^`, id)),
     ),
   );
   const verdict = checkHistory(changes, config.protected, config.addOnly);
   if ("problem" in verdict) throw new HistoryError(verdict.problem);
-  return verdict.check;
+  return verdict;
 });
 
-function runCheck(check: string, options: typeof here) {
-  return exec("bash", [check], { ...options, timeoutMs: config.acceptanceTimeoutSeconds * 1000 });
+async function runCheck(check: string, options: typeof here) {
+  const env = { ...options.env, E2E_PORT: String(await freePort()) };
+  return exec("bash", [check], { ...options, env, timeoutMs: config.acceptanceTimeoutSeconds * 1000 });
 }
 
 async function playwright(...args: string[]): Promise<string> {
   await prepareWeb();
   const env = { ...newEnv, E2E_PORT: String(await freePort()) };
-  const output = await must("bunx", ["playwright", "test", ...args], { ...here, cwd: join(repo, "web"), env });
+  const output = await must("bunx", ["playwright", "test", "--forbid-only", ...args], { ...here, cwd: join(repo, "web"), env });
   return lines(output).at(-1)?.trim() ?? "";
 }
 
@@ -142,9 +147,8 @@ const gates: Gate[] = [
     name: "history",
     stop: true,
     run: async () => {
-      const dirty = await git(repo, "status", "--porcelain");
-      if (dirty) throw new Error(`Everything must be committed. Left over:\n${dirty}`);
-      return history();
+      if (uncommitted) throw new Error(`Everything must be committed. Left over:\n${uncommitted}`);
+      return (await history()).check;
     },
   },
   {
@@ -163,16 +167,20 @@ const gates: Gate[] = [
   {
     name: "acceptance",
     run: async () => {
-      const check = await history();
+      const { check, files } = await history();
       await Promise.all([newCli(), baseCli()]);
-      await mkdir(join(baseRepo, dirname(check)), { recursive: true });
-      await cp(join(repo, check), join(baseRepo, check));
-      const before = await runCheck(check, there);
-      await rm(join(baseRepo, check));
-      if (before.timedOut) throw new HistoryError(`${check} takes over ${config.acceptanceTimeoutSeconds} s on the old code.`);
-      if (before.code === 0) {
-        throw new HistoryError(`${check} already passes on the old code, so it does not show the feature.\n${tail(before.output)}`);
+      if (files.length > 1) {
+        await prepareWeb();
+        await buildWeb(there);
       }
+      for (const file of files) {
+        await mkdir(join(baseRepo, dirname(file)), { recursive: true });
+        await copyFile(join(repo, file), join(baseRepo, file));
+      }
+      const before = await runCheck(check, there);
+      await git(baseRepo, "clean", "-fdq");
+      const problem = oldCodeProblem(before);
+      if (problem) throw new HistoryError(`${check} ${problem}.\n${tail(before.output)}`);
       const after = await runCheck(check, here);
       if (after.timedOut) throw new Error(`${check} takes over ${config.acceptanceTimeoutSeconds} s.\n${tail(after.output)}`);
       if (after.code !== 0) throw new Error(`${check} fails with the feature in place.\n${tail(after.output)}`);
@@ -258,7 +266,14 @@ if (unknown.length > 0) {
   process.exit(2);
 }
 
-const summary: Summary = { ok: true, gates: [] };
+const summary: Summary = { ok: true, commit, gates: [] };
+function report(result: GateResult): void {
+  const { name, ok, seconds, detail } = result;
+  summary.gates.push(result);
+  if (!ok) summary.ok = false;
+  console.log(`${ok ? "pass" : "FAIL"} ${name} ${seconds}s${detail && `: ${detail}`}`);
+}
+
 for (const gate of gates) {
   if (only && !only.includes(gate.name)) continue;
   const start = performance.now();
@@ -273,12 +288,13 @@ for (const gate of gates) {
     badHistory = error instanceof HistoryError;
   }
   const seconds = Number(((performance.now() - start) / 1000).toFixed(1));
-  summary.gates.push({ name: gate.name, ok, seconds, detail, badHistory });
-  console.log(`${ok ? "pass" : "FAIL"} ${gate.name} ${seconds}s${detail && `: ${detail}`}`);
-  if (!ok) {
-    summary.ok = false;
-    if (gate.stop) break;
-  }
+  report({ name: gate.name, ok, seconds, detail, badHistory });
+  if (!ok && gate.stop) break;
+}
+// The results only hold for the commit if nothing moved underneath the gates.
+if ((await git(repo, "rev-parse", "HEAD")) !== commit || (await git(repo, "status", "--porcelain")) !== uncommitted) {
+  const detail = `The branch or its files changed while the gates ran:\n${await git(repo, "status", "--short", "--branch")}`;
+  report({ name: "unchanged", ok: false, seconds: 0, detail, badHistory: false });
 }
 await rm(scratch, { recursive: true });
 console.log(JSON.stringify(summary));

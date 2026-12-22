@@ -29,12 +29,18 @@ const config = JSON.parse(await readFile(flags.config, "utf8")) as Config;
 const pages = new Set<ServerResponse>();
 const finished: { id: string; event: string; outcome: Outcome }[] = [];
 let phase = "";
+/** Sent to every page that connects, which may have missed it while it was away. */
+let lastMerged: { id: string; title: string; summary: string } | null = null;
 const automaticRuns = await pastAutomaticRuns(root);
 let lastRefused: { event: string; at: string; reason: string } | null = null;
 
 function broadcast(event: string, data: { id: string } & Record<string, unknown>): void {
   console.log(event, JSON.stringify(data));
-  for (const page of pages) page.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  for (const page of pages) send(page, event, data);
+}
+
+function send(page: ServerResponse, event: string, data: object): void {
+  page.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
 const queue = new RunQueue(config.queueLimit, async (job) => {
@@ -55,8 +61,10 @@ const queue = new RunQueue(config.queueLimit, async (job) => {
   phase = "";
   finished.unshift({ id, event, outcome });
   finished.splice(20);
-  if (outcome.kind === "merged") broadcast("reload", { id, title: outcome.title, summary: outcome.summary });
-  else broadcast("failed", { id, reason: outcome.reason });
+  if (outcome.kind === "merged") {
+    lastMerged = { id, title: outcome.title, summary: outcome.summary };
+    broadcast("reload", lastMerged);
+  } else broadcast("failed", { id, reason: outcome.reason });
 });
 
 function enqueue(trigger: Trigger): { status: number; body: object } {
@@ -91,13 +99,13 @@ const presets = async () =>
 const backlog = async () => parseBacklog(await readFile(join(root, "docs/BACKLOG.md"), "utf8"));
 
 async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
-  const send = (status: number, body: object) => {
+  const answer = (status: number, body: object) => {
     response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
   };
   const { origin, host } = request.headers;
   // The host check keeps out pages whose own domain name was pointed at this machine.
   if ((origin !== undefined && origin !== PAGE) || !/^(localhost|127\.0\.0\.1):\d+$/.test(host ?? "")) {
-    return send(403, { error: "Only the sandbox page may use this." });
+    return answer(403, { error: "Only the sandbox page may use this." });
   }
   response.setHeader("Access-Control-Allow-Origin", PAGE);
   response.setHeader("Access-Control-Allow-Headers", "Content-Type");
@@ -111,12 +119,13 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     case "GET /events":
       response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
       response.flushHeaders();
+      if (lastMerged) send(response, "reload", lastMerged);
       pages.add(response);
       response.on("close", () => pages.delete(response));
       return;
     case "GET /status": {
       const show = (job: Job) => ({ id: job.id, event: jobKey(job) });
-      return send(200, {
+      return answer(200, {
         running: queue.running && { ...show(queue.running), phase },
         queue: queue.waiting.map(show),
         finished,
@@ -134,24 +143,24 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
       try {
         body = await readJson(request);
       } catch (error) {
-        return send(400, { error: (error as Error).message });
+        return answer(400, { error: (error as Error).message });
       }
       if (request.url === "/backlog") {
         const { item } = (body ?? {}) as { item?: unknown };
         const items = (await backlog()).map((entry) => entry.item);
         if (typeof item !== "string" || !items.includes(item)) {
-          return send(404, { error: `item must be one of ${items.join(", ")}` });
+          return answer(404, { error: `item must be one of ${items.join(", ")}` });
         }
         body = { ...(body as object), event: "backlog" };
       }
       const trigger = parseTrigger(body, await presets());
-      if ("problem" in trigger) return send(400, { error: trigger.problem });
-      if (request.url === "/trigger" && trigger.event === "backlog") return send(400, { error: "use /backlog" });
-      const { status, body: answer } = enqueue(trigger);
-      return send(status, answer);
+      if ("problem" in trigger) return answer(400, { error: trigger.problem });
+      if (request.url === "/trigger" && trigger.event === "backlog") return answer(400, { error: "use /backlog" });
+      const { status, body: result } = enqueue(trigger);
+      return answer(status, result);
     }
     default:
-      return send(404, { error: "not found" });
+      return answer(404, { error: "not found" });
   }
 }
 

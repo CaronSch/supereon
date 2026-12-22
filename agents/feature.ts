@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { exec, git, lines, must, tail } from "./gates/exec.ts";
 import type { Summary } from "./gates/run.ts";
 import { type Job, jobTime } from "./queue.ts";
@@ -22,8 +22,6 @@ export interface Config {
   queueLimit: number;
   /** Runs that nobody asked for (observers, schedule) in any 24 hours. Backlog runs are free of it. */
   runsPerDay: number;
-  /** Gates to run; null runs all of them. */
-  gates: string[] | null;
 }
 
 export interface Feature {
@@ -62,6 +60,15 @@ export function toolEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return result;
 }
 
+/**
+ * Uncommitted files in the main checkout that stand in the way of a merge: those the merge touches,
+ * and everything the build reads, because the page would get a build that no gate has seen.
+ */
+export function mergeBlockers(uncommitted: string[], merged: string[]): string[] {
+  const inputs = /^(crates\/|presets\/|web\/|Cargo\.|rust-toolchain\.toml$|justfile$)/;
+  return uncommitted.filter((path) => merged.includes(path) || inputs.test(path));
+}
+
 /** One pass of the feature loop: worktree, agent, gates, merge, build. Never throws. */
 export async function developFeature(root: string, config: Config, job: Job, runDir: string, progress: Progress): Promise<Outcome> {
   const branch = `agent/${job.id}`;
@@ -86,10 +93,8 @@ export async function developFeature(root: string, config: Config, job: Job, run
     });
     await writeFile(join(runDir, "report.ndjson"), report);
     // `just check` type-checks the page against the wasm package.
-    if (existsSync(join(worktree, "web/package.json"))) {
-      await must("bun", ["install", "--frozen-lockfile"], { ...here, cwd: join(worktree, "web") });
-      await must("just", ["wasm"], here);
-    }
+    await must("bun", ["install", "--frozen-lockfile"], { ...here, cwd: join(worktree, "web") });
+    await must("just", ["wasm"], here);
     const template = await readFile(join(root, "agents/prompts/feature.md"), "utf8");
     const task = job.item
       ? `Build the backlog item "${job.item}" from docs/BACKLOG.md.`
@@ -120,11 +125,10 @@ export async function developFeature(root: string, config: Config, job: Job, run
     if (result.code !== 0) throw new Failed(`The agent exited with ${result.code}.\n${tail(result.output, 5)}`);
   }
 
-  /** Runs the gates on the worktree. Resolves to null, or to what the agent should fix. */
-  async function runGates(): Promise<string | null> {
+  /** Runs the gates on the worktree. Resolves to the commit that passed, or to what the agent should fix. */
+  async function runGates(): Promise<{ commit: string } | { problem: string }> {
     progress({ phase: `gates, attempt ${attempt}` });
     const args = [join(root, "agents/gates/run.ts"), "--base", base, "--repo", worktree];
-    if (config.gates) args.push("--only", config.gates.join(","));
     const result = await exec(process.execPath, args, {
       cwd: worktree,
       env,
@@ -134,16 +138,21 @@ export async function developFeature(root: string, config: Config, job: Job, run
         if (match) progress({ gate: match[2]!, ok: match[1] === "pass", seconds: Number(match[3]), attempt });
       },
     });
-    if (result.code === 0) return null;
     const last = lines(result.stdout).at(-1);
     if (!last?.startsWith("{")) throw new Failed(`The gates did not finish.\n${tail(result.output)}`);
-    const failures = (JSON.parse(last) as Summary).gates.filter((gate) => !gate.ok);
+    const { ok, commit, gates } = JSON.parse(last) as Summary;
+    if (ok) return { commit };
+    const failures = gates.filter((gate) => !gate.ok);
     const report = failures.map((gate) => `Gate "${gate.name}" failed:\n${gate.detail}`).join("\n\n");
     if (!failures.some((gate) => gate.badHistory)) {
-      return `${report}\n\nFix this with further commits. Do not change your acceptance check.`;
+      return { problem: `${report}\n\nFix this with further commits. Do not change your acceptance check.` };
     }
+    // Without another attempt nobody would commit the work again.
+    if (attempt === config.attempts) return { problem: report };
     await git(worktree, "reset", "--quiet", "--mixed", base);
-    return `${report}\n\nYour commits have been undone; your changes are still in the files. Fix the problem (\`git restore <path>\` brings back a file you should not have changed), then commit again: first the acceptance check alone, then the rest.`;
+    return {
+      problem: `${report}\n\nYour commits have been undone; your changes are still in the files. Fix the problem (\`git restore <path>\` brings back a file you should not have changed), then commit again: first the acceptance check with the specs it runs, then the rest.`,
+    };
   }
 
   async function readFeature(): Promise<Feature | null> {
@@ -158,11 +167,12 @@ export async function developFeature(root: string, config: Config, job: Job, run
   }
 
   /** Gates and retries until the branch is good. */
-  async function untilGood(): Promise<Feature> {
+  async function untilGood(): Promise<{ commit: string; feature: Feature }> {
     for (;;) {
-      const problem = await runGates();
+      const result = await runGates();
       feature = await readFeature();
-      if (!problem && feature) return feature;
+      if ("commit" in result && feature) return { commit: result.commit, feature };
+      const problem = "problem" in result && result.problem;
       const missing = feature ? null : `${join(runDir, "feature.json")} must hold {"title": "...", "summary": "..."}.`;
       await runAgent([problem, missing].filter(Boolean).join("\n\n"));
     }
@@ -192,26 +202,24 @@ export async function developFeature(root: string, config: Config, job: Job, run
     let good = await untilGood();
     while (await rebase(target)) good = await untilGood();
     progress({ phase: "merging" });
-    const changed = lines(await git(worktree, "diff", "--name-only", "--no-renames", base, "HEAD"));
-    const dirty = new Set(lines(await git(root, "diff", "--name-only", "--no-renames", "HEAD")));
-    const both = changed.filter((path) => dirty.has(path));
-    if (both.length > 0) {
-      throw new Blocked(`The main checkout has uncommitted changes to ${both.join(", ")}.`);
+    const changed = lines(await git(worktree, "diff", "--name-only", "--no-renames", base, good.commit));
+    const blockers = mergeBlockers(lines(await git(root, "diff", "--name-only", "--no-renames", "HEAD")), changed);
+    if (blockers.length > 0) {
+      throw new Blocked(`The main checkout has uncommitted changes to ${blockers.join(", ")}.`);
     }
-    // The branch sits on top of the target, so what gets merged is exactly what the gates saw.
-    const result = await exec("git", ["merge", "--ff-only", branch], { cwd: root, log: log("merge") });
+    // The commit sits on top of the target, so what gets merged is exactly what the gates saw.
+    const result = await exec("git", ["merge", "--ff-only", good.commit], { cwd: root, log: log("merge") });
     if (result.code !== 0) throw new Blocked(tail(result.output, 10));
 
     progress({ phase: "building" });
     // The main checkout builds in its own target directory.
     const main = { cwd: root, env: toolEnv(process.env), log: log("build") };
     try {
-      if (changed.includes("web/bun.lock")) await must("bun", ["install", "--frozen-lockfile"], { ...main, cwd: join(root, "web") });
       await must("just", ["wasm"], main);
     } catch (error) {
       throw new Failed(`Merged, but the build in the main checkout failed: ${(error as Error).message}`);
     }
-    return good;
+    return good.feature;
   }
 
   let outcome: Outcome;
@@ -227,7 +235,8 @@ export async function developFeature(root: string, config: Config, job: Job, run
         ? { kind: "blocked", ...(feature as Feature), reason: `${reason} Merge ${branch} by hand.` }
         : { kind: "failed", reason };
   }
-  await cleanUp(root, worktree, branch);
+  const kept = await cleanUp(root, worktree, branch);
+  if (kept && outcome.kind === "failed") outcome.reason += `\n\nThe work is on branch ${branch}.`;
   return outcome;
 }
 
@@ -238,20 +247,38 @@ function reportArgs(job: Job): string[] {
   return ["run", "--preset", job.preset, "--seed", String(job.seed), "--level", "3", "--myr", String(myr), "--every", String(myr / 10), "--json"];
 }
 
-/** Removes the worktree, and the branch unless it holds commits that are not merged. */
-async function cleanUp(root: string, worktree: string, branch: string): Promise<void> {
-  await exec("git", ["worktree", "remove", "--force", worktree], { cwd: root });
-  await exec("git", ["merge-base", "--is-ancestor", branch, "HEAD"], { cwd: root }).then(async (merged) => {
-    if (merged.code === 0) await exec("git", ["branch", "--quiet", "-D", branch], { cwd: root });
-  });
+/**
+ * Removes the worktree, and the branch unless it holds commits that are not merged. Uncommitted work
+ * is committed first. Resolves to whether something was kept.
+ */
+async function cleanUp(root: string, worktree: string, branch: string): Promise<boolean> {
+  if (existsSync(worktree)) {
+    try {
+      if (await git(worktree, "status", "--porcelain")) {
+        await git(worktree, "add", "--all");
+        await git(worktree, "commit", "--quiet", "--no-verify", "-m", "Unfinished work");
+      }
+      // In the middle of a rebase the worktree is not on its branch.
+      if ((await git(worktree, "rev-parse", "--abbrev-ref", "HEAD")) === "HEAD") {
+        await git(worktree, "branch", "--force", `${branch}-rebase`);
+      }
+    } catch (error) {
+      console.error(`${worktree} stays, because its work could not be saved: ${(error as Error).message}`);
+      return true;
+    }
+    await exec("git", ["worktree", "remove", "--force", worktree], { cwd: root });
+  }
+  const merged = await exec("git", ["merge-base", "--is-ancestor", branch, "HEAD"], { cwd: root });
+  if (merged.code === 0) await exec("git", ["branch", "--quiet", "-D", branch], { cwd: root });
+  return lines(await git(root, "branch", "--list", `${branch}*`)).length > 0;
 }
 
 /** Worktrees of a daemon that was killed in the middle of a run. */
 export async function removeLeftovers(root: string): Promise<void> {
-  const entries = (await git(root, "worktree", "list", "--porcelain")).split("\n\n");
-  for (const entry of entries) {
-    const match = /^worktree (.+)\n(?:.*\n)*branch refs\/heads\/(agent\/.+)$/m.exec(entry);
-    if (match && match[1]!.startsWith(join(root, ".worktrees/"))) await cleanUp(root, match[1]!, match[2]!);
+  for (const line of lines(await git(root, "worktree", "list", "--porcelain"))) {
+    const path = line.startsWith("worktree ") ? line.slice("worktree ".length) : "";
+    const id = basename(path);
+    if (dirname(path) === join(root, ".worktrees") && !Number.isNaN(jobTime(id))) await cleanUp(root, path, `agent/${id}`);
   }
 }
 

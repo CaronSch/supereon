@@ -59,6 +59,8 @@ test("reads names, backlog headings and intervals", () => {
   assert.equal(parseInterval("6h"), 21_600_000);
   assert.throws(() => parseInterval("0m"));
   assert.throws(() => parseInterval("6"));
+  assert.equal(parseInterval("24d"), 24 * DAY);
+  assert.throws(() => parseInterval("25d"));
 });
 
 test("limits automatic runs over a rolling day", () => {

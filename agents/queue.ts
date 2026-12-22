@@ -100,9 +100,12 @@ export function parseBacklog(markdown: string): { item: string; title: string }[
   return [...markdown.matchAll(/^## ([a-z0-9-]+): (.+)$/gm)].map((match) => ({ item: match[1]!, title: match[2]! }));
 }
 
-/** "45m", "6h" or "1d" in milliseconds. */
+/** "45m", "6h" or "1d" in milliseconds, at most 24 days. */
 export function parseInterval(text: string): number {
   const match = /^(\d+)([mhd])$/.exec(text);
   if (!match || match[1] === "0") throw new Error(`"${text}" is not an interval such as 45m, 6h or 1d`);
-  return Number(match[1]) * { m: 60_000, h: 3_600_000, d: 86_400_000 }[match[2] as "m" | "h" | "d"];
+  const milliseconds = Number(match[1]) * { m: 60_000, h: 3_600_000, d: DAY }[match[2] as "m" | "h" | "d"];
+  // Timers hold 32 bits; a longer one would fire at once, again and again.
+  if (milliseconds > 2 ** 31 - 1) throw new Error(`"${text}" is too long; the limit is 24d`);
+  return milliseconds;
 }

@@ -15,7 +15,6 @@
       "Bash(just check)",
       "Bash(just wasm)",
       "Bash(bash agents/acceptance/*)",
-      "Bash(bun install *)",
       "Bash(bun run *)",
       "Bash(bun test *)",
       "Bash(bunx playwright test *)",
@@ -37,6 +36,5 @@
   },
   "attempts": 3,
   "queueLimit": 5,
-  "runsPerDay": 4,
-  "gates": null
+  "runsPerDay": 4
 }

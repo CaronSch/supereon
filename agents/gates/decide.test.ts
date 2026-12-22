@@ -1,15 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkHistory, finalMetrics, lifeProblem, parseChanges, speedProblem } from "./decide.ts";
+import { checkHistory, finalMetrics, lifeProblem, oldCodeProblem, parseChanges, speedProblem } from "./decide.ts";
 
-const check = { status: "A", path: "agents/acceptance/reefs.sh" };
-const code = { status: "M", path: "crates/sim-core/src/world.rs" };
-const history = (...commits: { status: string; path: string }[][]) =>
+const change = (status: string, path: string, mode = "100644") => ({ status, path, mode });
+const check = change("A", "agents/acceptance/reefs.sh");
+const spec = change("A", "web/e2e/reefs.spec.ts");
+const code = change("M", "crates/sim-core/src/world.rs");
+const history = (...commits: ReturnType<typeof change>[][]) =>
   checkHistory(commits, ["agents/", "clippy.toml"], ["web/e2e/"]);
 
-test("accepts a check committed alone and then the feature", () => {
-  const spec = { status: "A", path: "web/e2e/reefs.spec.ts" };
-  assert.deepEqual(history([check], [code, spec]), { check: check.path });
+test("accepts a check, with or without its specs, and then the feature", () => {
+  assert.deepEqual(history([check], [code]), { check: check.path, files: [check.path] });
+  assert.deepEqual(history([change("A", check.path, "100755"), spec], [code]), {
+    check: check.path,
+    files: [check.path, spec.path],
+  });
+  // A spec that came with the feature is the agent's own to correct.
+  assert.ok("check" in history([check], [code, spec], [change("M", spec.path)]));
 });
 
 test("rejects a branch without a proper first commit", () => {
@@ -17,31 +24,42 @@ test("rejects a branch without a proper first commit", () => {
     [],
     [[code], [check]],
     [[check, code]],
-    [[{ ...check, status: "M" }], [code]],
-    [[{ status: "A", path: "agents/acceptance/../gates/x.sh" }]],
+    [[spec], [check]],
+    [[check, change("A", "agents/acceptance/other.sh")]],
+    [[check, change("M", "web/e2e/ui.spec.ts")]],
+    [[change("M", check.path)], [code]],
+    [[change("A", check.path, "120000")], [code]],
+    [[check, change("A", spec.path, "120000")], [code]],
+    [[change("A", "agents/acceptance/../gates/x.sh")]],
   ]) {
     assert.ok("problem" in history(...commits), JSON.stringify(commits));
   }
 });
 
 test("rejects changes to the check, the gates and existing specs, even when undone later", () => {
-  for (const change of [
-    { status: "M", path: check.path },
-    { status: "D", path: "agents/gates/config.json" },
-    { status: "A", path: "agents/gates/extra.ts" },
-    { status: "M", path: "clippy.toml" },
-    { status: "M", path: "web/e2e/ui.spec.ts" },
+  for (const bad of [
+    change("M", check.path),
+    change("M", spec.path),
+    change("D", "agents/gates/config.json"),
+    change("A", "agents/gates/extra.ts"),
+    change("M", "clippy.toml"),
+    change("M", "web/e2e/ui.spec.ts"),
   ]) {
-    const verdict = history([check], [code, change], [code]);
-    assert.ok("problem" in verdict && verdict.problem.includes(change.path), change.path);
+    const verdict = history([check, spec], [code, bad], [code]);
+    assert.ok("problem" in verdict && verdict.problem.includes(bad.path), bad.path);
   }
 });
 
-test("reads git's list of changes", () => {
-  assert.deepEqual(parseChanges("A\ta b.txt\nM\tc\n"), [
-    { status: "A", path: "a b.txt" },
-    { status: "M", path: "c" },
-  ]);
+test("reads git's list of changes, whatever is in a path", () => {
+  const raw = ':000000 120000 00 11 A\0a "b"\tc.txt\0:100644 000000 11 00 D\0d\0';
+  assert.deepEqual(parseChanges(raw), [change("A", 'a "b"\tc.txt', "120000"), change("D", "d", "000000")]);
+});
+
+test("only exit code 1 counts as a missing feature", () => {
+  assert.equal(oldCodeProblem({ code: 1, timedOut: false }), null);
+  // Passing, a jq error, a build failure in cargo, an unknown command, a signal and a timeout.
+  for (const code of [0, 2, 101, 127, null]) assert.ok(oldCodeProblem({ code, timedOut: false }), String(code));
+  assert.ok(oldCodeProblem({ code: 1, timedOut: true }));
 });
 
 test("speed must hold against the base and the absolute floor", () => {
