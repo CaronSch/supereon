@@ -60,6 +60,14 @@ export function toolEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return result;
 }
 
+/** Paths in `git status --porcelain -z --no-renames`: two status letters and a space before each. */
+export function statusPaths(status: string): string[] {
+  return status
+    .split("\0")
+    .filter((entry) => entry !== "")
+    .map((entry) => entry.slice(3));
+}
+
 /**
  * Uncommitted files in the main checkout that stand in the way of a merge: those the merge touches,
  * and everything the build reads, because the page would get a build that no gate has seen.
@@ -203,7 +211,7 @@ export async function developFeature(root: string, config: Config, job: Job, run
     while (await rebase(target)) good = await untilGood();
     progress({ phase: "merging" });
     const changed = lines(await git(worktree, "diff", "--name-only", "--no-renames", base, good.commit));
-    const blockers = mergeBlockers(lines(await git(root, "diff", "--name-only", "--no-renames", "HEAD")), changed);
+    const blockers = mergeBlockers(statusPaths(await git(root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")), changed);
     if (blockers.length > 0) {
       throw new Blocked(`The main checkout has uncommitted changes to ${blockers.join(", ")}.`);
     }

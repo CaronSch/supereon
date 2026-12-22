@@ -40,7 +40,7 @@ Pick ONE feature that answers the task and fits in a single session. Prefer a ch
 - Follow the replay rules in `docs/ARCHITECTURE.md`. The native and wasm builds must stay bit-identical, whatever the number of threads.
 - The player's world was saved by the old code. Every new saved field or array needs a default that keeps an old world sensible. Never rename a saved one.
 - The shapes in `web/src/sim/protocol.ts` mirror the Rust types. Change both together, and only add to them.
-- Do not touch anything in `agents/` except your own acceptance check, nor existing files in `web/e2e/`, nor `justfile`, `clippy.toml`, `rust-toolchain.toml`, `crates/sim-wasm/build.sh`, `crates/sim-core/tests/replay.rs`, and in `web/` the files `package.json`, `bun.lock`, `tsconfig.json`, `vite.config.ts` and `playwright.config.ts`. New specs and new test files are welcome.
+- Do not touch anything in `agents/` except your own acceptance check, nor existing files in `web/e2e/`, nor `justfile`, `clippy.toml`, `rust-toolchain.toml`, `crates/sim-wasm/build.sh`, `crates/sim-core/tests/replay.rs`, and in `web/` the files `package.json`, `bun.lock`, `tsconfig.json`, `tsconfig.svelte.json`, `vite.config.ts` and `playwright.config.ts`. New specs and new test files are welcome.
 - Do not weaken or delete existing tests to get past them.
 - Keep the simulation fast: losing more than a fifth of its steps per second fails the gates.
 - Life must survive 50 Myr on every preset, with a reasonable number of species.

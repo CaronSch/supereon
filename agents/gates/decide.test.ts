@@ -56,10 +56,11 @@ test("reads git's list of changes, whatever is in a path", () => {
 });
 
 test("only exit code 1 counts as a missing feature", () => {
-  assert.equal(oldCodeProblem({ code: 1, timedOut: false }), null);
+  assert.equal(oldCodeProblem({ code: 1, timedOut: false, output: "1 failed" }), null);
+  assert.ok(oldCodeProblem({ code: 1, timedOut: false, output: "Error: No tests found.\n" }));
   // Passing, a jq error, a build failure in cargo, an unknown command, a signal and a timeout.
-  for (const code of [0, 2, 101, 127, null]) assert.ok(oldCodeProblem({ code, timedOut: false }), String(code));
-  assert.ok(oldCodeProblem({ code: 1, timedOut: true }));
+  for (const code of [0, 2, 101, 127, null]) assert.ok(oldCodeProblem({ code, timedOut: false, output: "" }), String(code));
+  assert.ok(oldCodeProblem({ code: 1, timedOut: true, output: "" }));
 });
 
 test("speed must hold against the base and the absolute floor", () => {

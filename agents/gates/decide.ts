@@ -84,11 +84,15 @@ export function checkHistory(
 }
 
 /** On the old code a check must say "the feature is missing", which is exit code 1 and no other. */
-export function oldCodeProblem(result: { code: number | null; timedOut: boolean }): string | null {
+export function oldCodeProblem(result: { code: number | null; timedOut: boolean; output: string }): string | null {
   if (result.timedOut) return "takes too long on the old code";
   if (result.code === 0) return "already passes on the old code, so it does not show the feature";
   if (result.code !== 1) {
     return `could not judge the old code: it ended with ${result.code ?? "a signal"}, but a missing feature must give exit code 1`;
+  }
+  // Playwright ends with 1 for this too.
+  if (result.output.includes("No tests found")) {
+    return "could not judge the old code: the spec it runs must be in the first commit";
   }
   return null;
 }

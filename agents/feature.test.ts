@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mergeBlockers, toolEnv } from "./feature.ts";
+import { mergeBlockers, statusPaths, toolEnv } from "./feature.ts";
 
 test("agents do not run inside the terminal's own claude session", () => {
   const env = toolEnv({
@@ -15,10 +15,10 @@ test("agents do not run inside the terminal's own claude session", () => {
 });
 
 test("uncommitted build inputs and files of the merge block it, other files do not", () => {
-  const uncommitted = ["docs/ARCHITECTURE.md", "docs/BACKLOG.md", "web/src/App.svelte", "Cargo.lock"];
+  const uncommitted = statusPaths(" M docs/ARCHITECTURE.md\0M  docs/BACKLOG.md\0?? web/src/a b.ts\0 D Cargo.lock\0");
   assert.deepEqual(mergeBlockers(uncommitted, ["docs/BACKLOG.md", "crates/sim-core/src/world.rs"]), [
     "docs/BACKLOG.md",
-    "web/src/App.svelte",
+    "web/src/a b.ts",
     "Cargo.lock",
   ]);
 });

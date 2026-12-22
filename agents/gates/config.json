@@ -10,6 +10,7 @@
     "web/package.json",
     "web/playwright.config.ts",
     "web/tsconfig.json",
+    "web/tsconfig.svelte.json",
     "web/vite.config.ts"
   ],
   "addOnly": ["web/e2e/"],

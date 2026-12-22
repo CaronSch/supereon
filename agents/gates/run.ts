@@ -165,29 +165,6 @@ const gates: Gate[] = [
     },
   },
   {
-    name: "acceptance",
-    run: async () => {
-      const { check, files } = await history();
-      await Promise.all([newCli(), baseCli()]);
-      if (files.length > 1) {
-        await prepareWeb();
-        await buildWeb(there);
-      }
-      for (const file of files) {
-        await mkdir(join(baseRepo, dirname(file)), { recursive: true });
-        await copyFile(join(repo, file), join(baseRepo, file));
-      }
-      const before = await runCheck(check, there);
-      await git(baseRepo, "clean", "-fdq");
-      const problem = oldCodeProblem(before);
-      if (problem) throw new HistoryError(`${check} ${problem}.\n${tail(before.output)}`);
-      const after = await runCheck(check, here);
-      if (after.timedOut) throw new Error(`${check} takes over ${config.acceptanceTimeoutSeconds} s.\n${tail(after.output)}`);
-      if (after.code !== 0) throw new Error(`${check} fails with the feature in place.\n${tail(after.output)}`);
-      return `${check} fails before, passes after`;
-    },
-  },
-  {
     name: "replay",
     run: () => playwright("e2e/sim.spec.ts", "--grep", "@hash"),
   },
@@ -249,6 +226,30 @@ const gates: Gate[] = [
   {
     name: "screens",
     run: () => playwright("--grep-invert", "@hash"),
+  },
+  {
+    // Last, because the agent's script could change ignored build output that the other gates use.
+    name: "acceptance",
+    run: async () => {
+      const { check, files } = await history();
+      await Promise.all([newCli(), baseCli()]);
+      if (files.length > 1) {
+        await prepareWeb();
+        await buildWeb(there);
+      }
+      for (const file of files) {
+        await mkdir(join(baseRepo, dirname(file)), { recursive: true });
+        await copyFile(join(repo, file), join(baseRepo, file));
+      }
+      const before = await runCheck(check, there);
+      await git(baseRepo, "clean", "-fdq");
+      const problem = oldCodeProblem(before);
+      if (problem) throw new HistoryError(`${check} ${problem}.\n${tail(before.output)}`);
+      const after = await runCheck(check, here);
+      if (after.timedOut) throw new Error(`${check} takes over ${config.acceptanceTimeoutSeconds} s.\n${tail(after.output)}`);
+      if (after.code !== 0) throw new Error(`${check} fails with the feature in place.\n${tail(after.output)}`);
+      return `${check} fails before, passes after`;
+    },
   },
 ];
 
