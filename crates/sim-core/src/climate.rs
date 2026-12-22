@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     grid::Grid,
-    math::{clamp, cos, exp, exp2, log, max, min, smoothstep},
+    math::{clamp, cos, exp, exp2, log, max, min, sin, smoothstep},
     population::Medium,
     preset::Preset,
     terrain::Terrain,
@@ -18,6 +18,9 @@ pub const CLIMATE_YEARS: u64 = 10_000;
 const BANDS: usize = 64;
 const STEFAN_BOLTZMANN: f64 = 5.67e-8;
 const BOLTZMANN_EV: f32 = 8.617e-5;
+/// Temperature at which life runs at its standard speed, on all worlds. Presets for cold worlds
+/// have a lower activation energy, but are still much slower.
+const PACE_REFERENCE_K: f32 = 288.0;
 /// Mean light on Earth in W/m², the unit of [`CellClimate::light`].
 const EARTH_LIGHT: f32 = 1361.0 / 4.0;
 
@@ -50,40 +53,43 @@ pub struct CellClimate {
     pub frozen: bool,
     /// What populations in each medium feel, in K. Liquid under ice stays at its freezing point.
     pub felt: [f32; Medium::COUNT],
-    /// Metabolic rate relative to the preset's reference temperature, per medium.
+    /// Speed of life relative to [`PACE_REFERENCE_K`], per medium.
     pub pace: [f32; Medium::COUNT],
     /// Production that light allows in liquid and on land, and chemical energy, in kg C/m²/yr.
     pub supply: [f32; 3],
 }
 
 impl Climate {
-    pub fn new(preset: &Preset, grid: &Grid, terrain: &Terrain, air: &Air) -> Self {
+    pub fn new(
+        bands: Vec<f64>,
+        preset: &Preset,
+        grid: &Grid,
+        terrain: &Terrain,
+        year: u64,
+    ) -> Self {
+        let cells = vec![CellClimate::default(); grid.len()];
+        let mut climate = Self { bands, cells };
+        climate.update_cells(preset, grid, terrain, year);
+        climate
+    }
+
+    /// Band temperatures in balance with the starting atmosphere.
+    pub fn initial_bands(preset: &Preset, air: &Air) -> Vec<f64> {
         let mut climate = Self {
             bands: vec![preset.life.reference_k as f64; BANDS],
-            cells: vec![Default::default(); grid.len()],
+            cells: vec![],
         };
         for _ in 0..200 {
             climate.relax_bands(preset, air, 0, 0.0);
         }
-        climate.update_cells(preset, grid, terrain);
-        climate
+        climate.bands
     }
 
-    /// Moves the band temperatures towards balance at `year`. `forcing` is extra heat in W/m².
-    pub fn relax_bands(&mut self, preset: &Preset, air: &Air, year: u64, forcing: f64) {
-        let (planet, orbit) = (&preset.planet, &preset.orbit);
-        let cycle = |period_kyr: f32| {
-            if period_kyr > 0.0 {
-                sin_cycle(year as f64 / (period_kyr as f64 * 1000.0))
-            } else {
-                0.0
-            }
-        };
-        let flux = preset.star.flux as f64 / 4.0
-            * (1.0 + orbit.flux_swing as f64 * cycle(orbit.flux_period_kyr));
-        let tilt = (orbit.obliquity_deg as f64
-            + orbit.obliquity_swing_deg as f64 * cycle(orbit.obliquity_period_kyr))
-        .to_radians();
+    /// Moves the band temperatures towards balance at `year`, with a share of the light blocked by
+    /// `dust`.
+    pub fn relax_bands(&mut self, preset: &Preset, air: &Air, year: u64, dust: f64) {
+        let planet = &preset.planet;
+        let sunlight = Sunlight::new(preset, year);
         let gases = &preset.gases;
         let opacity = gases.background_opacity as f64
             + [
@@ -109,8 +115,7 @@ impl Climate {
             let mu = (i as f64 + 0.5) * width - 1.0;
             let ice = smoothstep(2.0, -12.0, preset.solvent.relative(t[i] as f32)) as f64;
             let albedo = planet.albedo as f64 * (1.0 - ice) + planet.ice_albedo as f64 * ice;
-            let absorbed =
-                flux * light_share(mu, orbit.tidally_locked, tilt) * (1.0 - albedo) + forcing;
+            let absorbed = sunlight.at(mu) * (1.0 - dust) * (1.0 - albedo);
             let emitted = escape * STEFAN_BOLTZMANN * t[i] * t[i] * t[i] * t[i];
             let (below, above) = (transport(i), transport(i + 1));
             let from_below = if i > 0 {
@@ -143,15 +148,15 @@ impl Climate {
         }
     }
 
-    pub fn update_cells(&mut self, preset: &Preset, grid: &Grid, terrain: &Terrain) {
+    /// Works out what the cells feel, as of `year`.
+    pub fn update_cells(&mut self, preset: &Preset, grid: &Grid, terrain: &Terrain, year: u64) {
         let locked = preset.orbit.tidally_locked;
         let solvent = &preset.solvent;
         let life = &preset.life;
-        let tilt = (preset.orbit.obliquity_deg as f64).to_radians();
-        // Rates are normalised to the reference temperature.
+        let sunlight = Sunlight::new(preset, year);
         let pace = |kelvin: f32| {
             let exponent =
-                life.activation_ev / BOLTZMANN_EV * (1.0 / life.reference_k - 1.0 / kelvin);
+                life.activation_ev / BOLTZMANN_EV * (1.0 / PACE_REFERENCE_K - 1.0 / kelvin);
             exp2(exponent * std::f32::consts::LOG2_E)
         };
         self.cells
@@ -186,9 +191,7 @@ impl Climate {
                 let precipitation = solvent.rain * rising * humidity * terrain.derived.moisture[c];
 
                 let frozen = degrees < -2.0;
-                let light = light_share(mu as f64, locked, tilt) as f32 * preset.star.flux
-                    / 4.0
-                    / EARTH_LIGHT;
+                let light = sunlight.at(mu as f64) as f32 / EARTH_LIGHT;
                 let usable = light * preset.star.usable_light * life.productivity;
                 let nutrients = terrain.nutrients[c];
                 let liquid = terrain.derived.liquid_share[c];
@@ -223,21 +226,57 @@ impl Climate {
     }
 }
 
-/// Yearly mean light at `mu` (sine of latitude, or cosine of the angle from the point facing the
-/// star) relative to the global mean.
-fn light_share(mu: f64, locked: bool, tilt: f64) -> f64 {
-    if locked {
-        return if mu > 0.0 { 4.0 * mu } else { 0.0 };
-    }
-    // Legendre expansion of yearly mean insolation for a tilted planet.
-    let p2 = |x: f64| 0.5 * (3.0 * x * x - 1.0);
-    let p4 = |x: f64| (35.0 * x * x * x * x - 30.0 * x * x + 3.0) / 8.0;
-    let axis = cos(tilt);
-    1.0 - 5.0 / 8.0 * p2(axis) * p2(mu) - 9.0 / 64.0 * p4(axis) * p4(mu)
+/// Light on the planet at one point of its orbital cycles.
+struct Sunlight {
+    /// Global mean in W/m².
+    mean: f64,
+    locked: bool,
+    /// Coefficients of the Legendre expansion of yearly mean light over latitude.
+    p2: f64,
+    p4: f64,
 }
 
-fn sin_cycle(turns: f64) -> f64 {
-    crate::math::sin(std::f64::consts::TAU * (turns - turns.floor()))
+impl Sunlight {
+    fn new(preset: &Preset, year: u64) -> Self {
+        let orbit = &preset.orbit;
+        let cycle = |period_kyr: f32| {
+            if period_kyr > 0.0 {
+                let turns = year as f64 / (period_kyr as f64 * 1000.0);
+                sin(std::f64::consts::TAU * (turns - turns.floor()))
+            } else {
+                0.0
+            }
+        };
+        let swing = orbit.flux_swing as f64 * cycle(orbit.flux_period_kyr);
+        let tilt = orbit.obliquity_deg as f64
+            + orbit.obliquity_swing_deg as f64 * cycle(orbit.obliquity_period_kyr);
+        let axis = cos(tilt.to_radians());
+        Self {
+            mean: preset.star.flux as f64 / 4.0 * (1.0 + swing),
+            locked: orbit.tidally_locked,
+            p2: -5.0 / 8.0 * legendre2(axis),
+            p4: -9.0 / 64.0 * legendre4(axis),
+        }
+    }
+
+    /// Yearly mean in W/m² at `mu`: the sine of latitude, or the cosine of the angle from the point
+    /// facing the star.
+    fn at(&self, mu: f64) -> f64 {
+        let share = if self.locked {
+            if mu > 0.0 { 4.0 * mu } else { 0.0 }
+        } else {
+            1.0 + self.p2 * legendre2(mu) + self.p4 * legendre4(mu)
+        };
+        self.mean * share
+    }
+}
+
+fn legendre2(x: f64) -> f64 {
+    0.5 * (3.0 * x * x - 1.0)
+}
+
+fn legendre4(x: f64) -> f64 {
+    (35.0 * x * x * x * x - 30.0 * x * x + 3.0) / 8.0
 }
 
 /// Rock weathering speeds up with warmth and carbon, which holds temperature steady over millions

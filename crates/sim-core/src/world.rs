@@ -21,7 +21,7 @@ const CHUNK: usize = 24;
 const BAR_PER_GT: f64 = 4.7e-7;
 /// A joining population must be this close to a sister species, in units of squared species gaps.
 const SISTER_DISTANCE2: f32 = 1.0;
-/// Share of upkeep losses that decay without oxidant and end up as reduced gas.
+/// Share of dead biomass that ends up as reduced gas when there is no oxidant.
 const FERMENTED: f64 = 0.03;
 
 pub struct World {
@@ -38,7 +38,7 @@ pub struct World {
     pub(crate) transitions: Vec<String>,
     pub(crate) actions: Vec<LoggedAction>,
     pub(crate) observers: Observers,
-    /// Cooling left over from impacts, in W/m².
+    /// Share of sunlight blocked in the wake of impacts.
     pub(crate) dust: f64,
     /// m².
     pub(crate) cell_area: f64,
@@ -75,13 +75,12 @@ impl World {
             carbon: gases.carbon.bar,
             reduced: gases.reduced.bar,
         };
-        let climate = Climate::new(&preset, &grid, &terrain, &air);
         let mut world = Self::from_parts(
             Parts {
                 seed,
                 step: 0,
                 terrain,
-                bands: climate.bands,
+                bands: Climate::initial_bands(&preset, &air),
                 air,
                 cells: vec![Cell::default(); grid.len()],
                 species: SpeciesTable::new(),
@@ -102,11 +101,16 @@ impl World {
     }
 
     pub(crate) fn from_parts(parts: Parts, grid: Grid) -> Self {
-        let mut climate = Climate {
-            bands: parts.bands,
-            cells: vec![Default::default(); grid.len()],
-        };
-        climate.update_cells(&parts.preset, &grid, &parts.terrain);
+        // Climate was last updated at the start of the step that led here.
+        let last_update =
+            (parts.step * STEP_YEARS).saturating_sub(1) / CLIMATE_YEARS * CLIMATE_YEARS;
+        let climate = Climate::new(
+            parts.bands,
+            &parts.preset,
+            &grid,
+            &parts.terrain,
+            last_update,
+        );
         let radius = parts.preset.planet.radius_km as f64 * 1000.0;
         Self {
             seed: parts.seed,
@@ -208,12 +212,13 @@ impl World {
             }
         }
         if year.is_multiple_of(CLIMATE_YEARS) {
+            let dust = std::mem::take(&mut self.dust);
             self.climate
-                .relax_bands(&self.preset, &self.air, year, -self.dust);
+                .relax_bands(&self.preset, &self.air, year, dust);
             self.climate
-                .update_cells(&self.preset, &self.grid, &self.terrain);
-            // Dust and aerosols are long gone after a step; what lingers is the disturbed climate.
-            self.dust *= 0.6;
+                .update_cells(&self.preset, &self.grid, &self.terrain, year);
+            // Dust settles within years. What lingers, and fades, is the disturbed climate.
+            self.dust = 0.6 * dust;
         }
 
         let context = Context {
@@ -234,6 +239,8 @@ impl World {
             .par_chunks_mut(CHUNK)
             .zip(self.flows.par_chunks_mut(CHUNK))
             .enumerate()
+            // Small tasks, so that no step waits for a slow core to finish a big one.
+            .with_max_len(1)
             .map_init(
                 || vec![0; context.origins.len()],
                 |slot_of, (chunk, (cells, flows))| {
@@ -291,9 +298,8 @@ impl World {
             })
             .flatten();
         let name = sister.or_else(|| {
-            let handle = self
-                .species
-                .add(parent_id, self.year(), p.energy, p.medium, p.traits);
+            let biomass = p.biomass as f64 * self.cell_area / 1e12;
+            let handle = self.species.add(parent_id, self.year(), &p, biomass);
             if handle.is_some() {
                 self.note_transition(&p);
             }
@@ -473,10 +479,7 @@ impl World {
             energy: founder.energy,
             medium: founder.medium,
         };
-        let Some(handle) = self
-            .species
-            .add(0, 0, founder.energy, founder.medium, traits)
-        else {
+        let Some(handle) = self.species.add(0, 0, &population, 0.0) else {
             return;
         };
         self.note_transition(&population);
@@ -497,6 +500,8 @@ impl World {
         let rng = Rng::new(self.seed, Purpose::Impact);
         // Everything within a quarter of a radian dies for a 10 km body.
         let reach = min(0.25 * (diameter_km / 10.0), 3.0);
+        // Fires, darkness and cold everywhere else.
+        let shock = min(2.5 * energy, 20.0);
         for c in 0..self.cells.len() {
             let mut rng = rng.at(self.step, c as u32);
             let angle = crate::math::acosf(crate::math::clamp(self.grid.dot(target, c), -1.0, 1.0));
@@ -512,7 +517,7 @@ impl World {
                 } else {
                     1.0
                 };
-                let survival = exp2(-(near + min(energy, 20.0) * bulk * sheltered * starved));
+                let survival = exp2(-(near + shock * bulk * sheltered * starved));
                 if rng.uniform() < survival {
                     cell.slots[slot].biomass *= survival;
                     cell.emigrants[slot] = cell.slots[slot].emigrants();
@@ -522,7 +527,7 @@ impl World {
                 }
             }
         }
-        self.dust += 25.0 * min(energy, 4.0) as f64;
+        self.dust = (self.dust + 0.12 * energy as f64).min(0.5);
         self.air.carbon += 1e-4 * energy as f64;
         let text = format!("An asteroid {diameter_km:.0} km across hit the planet.");
         self.record(EventKind::Impact, "asteroid".to_owned(), text);

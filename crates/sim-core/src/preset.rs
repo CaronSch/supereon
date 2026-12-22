@@ -136,8 +136,9 @@ pub struct Geology {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Life {
-    /// Activation energy of metabolism in eV, and the temperature at which its rate is 1.
+    /// Activation energy of metabolism in eV: how strongly warmth speeds up life.
     pub activation_ev: f32,
+    /// Typical surface temperature, at which rocks weather at the rate given above.
     pub reference_k: f32,
     /// Best possible production of light users, in kg C per m² and year at Earth's mean light.
     pub productivity: f32,

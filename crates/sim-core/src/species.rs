@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::population::{Energy, Handle, Medium, Traits, UNNAMED};
+use crate::population::{Energy, Handle, Medium, Population, Traits, UNNAMED};
 
 /// Extinct species kept for the tree of life. Reaching the limit prunes back to the lower number.
 const ARCHIVE_LIMIT: usize = 4000;
@@ -72,14 +72,14 @@ impl SpeciesTable {
         self.iter().find(|(_, s)| s.id == id).map(|(h, _)| h)
     }
 
-    /// `None` when every handle is taken.
+    /// Names a species after its first population, with `biomass` in Gt C. `None` when every handle
+    /// is taken.
     pub fn add(
         &mut self,
         parent: u32,
         year: u64,
-        energy: Energy,
-        medium: Medium,
-        traits: Traits,
+        first: &Population,
+        biomass: f64,
     ) -> Option<Handle> {
         let handle = self
             .living
@@ -91,19 +91,22 @@ impl SpeciesTable {
         }
         if handle == self.living.len() {
             self.living.push(None);
-            self.origins.push(traits);
+            self.origins.push(first.traits);
         }
         let record = SpeciesRecord {
             id: self.next_id,
             parent,
             born_year: year,
-            energy,
-            medium,
-            traits,
-            ..Default::default()
+            died_year: None,
+            energy: first.energy,
+            medium: first.medium,
+            traits: first.traits,
+            biomass,
+            peak_biomass: biomass,
+            cells: 1,
         };
         self.next_id += 1;
-        self.origins[handle] = traits;
+        self.origins[handle] = first.traits;
         self.living[handle] = Some(record);
         Some(handle as Handle)
     }

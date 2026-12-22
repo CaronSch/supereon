@@ -54,16 +54,21 @@ impl Rng {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn word(&mut self) -> u32 {
         if self.used == 16 {
-            self.words = chacha8(&self.key, self.block, self.stream);
-            self.block += 1;
-            self.used = 0;
+            self.refill();
         }
-        let word = self.words[self.used];
+        let word = self.words[self.used % 16];
         self.used += 1;
         word
+    }
+
+    #[inline(never)]
+    fn refill(&mut self) {
+        self.words = chacha8(&self.key, self.block, self.stream);
+        self.block += 1;
+        self.used = 0;
     }
 
     /// Uniform in [0, 1).

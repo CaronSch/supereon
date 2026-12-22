@@ -93,11 +93,11 @@ const SPECS: [Spec; TRAITS] = [
     Spec { name: "tempOptimum",   low: 20.0,  high: 800.0, step: 1.0,  species_gap: 12.0, thermal: true },
     Spec { name: "tempTolerance", low: 2.0,   high: 60.0,  step: 0.5,  species_gap: 10.0, thermal: true },
     Spec { name: "chemTolerance", low: 0.0,   high: 1.0,   step: 0.04, species_gap: 0.5,  thermal: false },
-    Spec { name: "dispersal",     low: -3.5,  high: -1.3,  step: 0.1,  species_gap: 1.5,  thermal: false },
-    Spec { name: "segments",      low: 0.0,   high: 1.0,   step: 0.03, species_gap: 0.6,  thermal: false },
-    Spec { name: "symmetry",      low: 0.0,   high: 1.0,   step: 0.03, species_gap: 0.6,  thermal: false },
-    Spec { name: "limbs",         low: 0.0,   high: 1.0,   step: 0.03, species_gap: 0.6,  thermal: false },
-    Spec { name: "hue",           low: 0.0,   high: 1.0,   step: 0.03, species_gap: 0.6,  thermal: false },
+    Spec { name: "dispersal",     low: -3.0,  high: -1.3,  step: 0.1,  species_gap: 1.5,  thermal: false },
+    Spec { name: "segments",      low: 0.0,   high: 1.0,   step: 0.03, species_gap: 1.0,  thermal: false },
+    Spec { name: "symmetry",      low: 0.0,   high: 1.0,   step: 0.03, species_gap: 1.0,  thermal: false },
+    Spec { name: "limbs",         low: 0.0,   high: 1.0,   step: 0.03, species_gap: 1.0,  thermal: false },
+    Spec { name: "hue",           low: 0.0,   high: 1.0,   step: 0.03, species_gap: 1.0,  thermal: false },
 ];
 
 /// [`SPECS`] scaled to a preset's solvent.

@@ -129,8 +129,9 @@ impl Observers {
         }
         if m.biomass_by_medium[Medium::Air as usize] > 0.0 {
             trigger(
-                "flightUnused",
-                "Something flies, but flight makes no difference to how it lives yet.".to_owned(),
+                "slowFliers",
+                "Something flies, but it spreads over the planet no faster than what walks."
+                    .to_owned(),
             );
         }
         if m.max_log_mass > 4.5 {

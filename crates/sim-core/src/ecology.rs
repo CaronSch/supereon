@@ -1,14 +1,20 @@
 //! One step of one cell: arrivals, balance of the food web, colonists, mutation.
 //!
-//! All rates are per unit of biomass and year. Every population's upkeep falls with body mass as
-//! M^-1/4, and its feeding capacity has the same factor, so what matters is the ratio of gain to
-//! loss: above 1 a population grows, below 1 it shrinks, and the balance is where it is 1.
+//! Every population's upkeep falls with body mass as M^-1/4, and its appetite has the same factor,
+//! so what matters is the ratio of gain to loss: above 1 a population grows, below 1 it shrinks,
+//! and the balance is where it is 1.
+//!
+//! Warmth speeds up all of life's rates alike. The food web therefore works with *activity*, which
+//! is biomass times the local pace of life: the same activity eats the same amount per year in a
+//! cold world as in a warm one, but takes more biomass there.
 
 use crate::{
     climate::{Air, CellClimate},
     grid::Grid,
-    math::{clamp, exp2, exp10, log10f, max, min, smoothstep},
-    population::{Arrivals, Cell, Energy, Handle, Medium, Population, SLOTS, TraitScale, UNNAMED},
+    math::{clamp, exp2, exp10, lerp, log10f, max, min, smoothstep},
+    population::{
+        Arrivals, Cell, Energy, Handle, Medium, Population, SLOTS, TraitScale, Traits, UNNAMED,
+    },
     preset::Preset,
     rng::Rng,
     terrain::Derived,
@@ -26,28 +32,32 @@ const BIN_WIDTH: f32 = 20.0 / (BINS - 1) as f32;
 /// Food is addressed as one array: liquid light, land light, chemical energy, then prey in liquid
 /// and prey on land, each split by size class.
 const RESOURCES: usize = 3 * BINS;
-const FOODS: usize = 5 * BINS;
+const PREY: usize = 2 * BINS;
+const FOODS: usize = RESOURCES + PREY;
 
 /// Fixed number of damped iterations towards balance per step.
 const ITERATIONS: usize = 4;
 
-/// Upkeep of a 1 kg producer at the reference temperature, per year.
+/// Upkeep of a 1 kg producer per year, at the common reference temperature.
 const UPKEEP: f32 = 0.05;
 /// Upkeep relative to a chemical or light user of the same mass.
 const UPKEEP_FACTOR: [f32; Energy::COUNT] = [1.0, 1.0, 1.0, 3.0];
-/// Share of what is eaten that becomes biomass.
+/// Share of what is eaten that becomes biomass, and how much must be eaten for one unit of it.
 const YIELD: [f32; Energy::COUNT] = [0.5, 0.5, 0.5, 0.25];
+const FOOD_PER_GAIN: [f32; Energy::COUNT] = [2.0, 2.0, 2.0, 4.0];
 /// Upkeep relative to life in liquid.
-const MEDIUM_FACTOR: [f32; Medium::COUNT] = [1.0, 1.15, 1.6];
+const MEDIUM_FACTOR: [f32; Medium::COUNT] = [1.0, 1.15, 1.4];
+/// How easily predators get hold of a population. Taking to the air is an escape from most.
+const EXPOSURE: [f32; Medium::COUNT] = [1.0, 1.0, 0.25];
 
 /// Prey is half used up at this multiple of a typical producer stock.
 const PREY_HALF: f32 = 0.12;
-/// Strength of competition between predators for the same prey.
-const PREY_SHARING: f32 = 1.0;
 
-/// A population dies out locally when its yearly energy use falls below this share of the best
-/// possible production.
+/// A population that shrinks dies out locally when its yearly energy use falls below this share of
+/// the best possible production.
 const MIN_FLOW: f32 = 4e-4;
+/// Below this share of [`MIN_FLOW`], even a growing population dies out.
+const TOO_FEW: f32 = 1e-4;
 /// Share of the parent's biomass that founds a species with a new way of life.
 const FOUNDER_SHARE: f32 = 0.02;
 
@@ -65,7 +75,7 @@ pub struct Context<'a> {
     pub scale: &'a TraitScale,
     pub preset: &'a Preset,
     /// Traits each living species started with, by handle.
-    pub origins: &'a [crate::population::Traits],
+    pub origins: &'a [Traits],
     pub rng: &'a Rng,
     pub step: u64,
     /// Scales the chances in the preset, which are meant for a full grid, so that a small grid has
@@ -84,12 +94,16 @@ pub struct Conditions {
     mass_cap: [[f32; Energy::COUNT]; Medium::COUNT],
     /// Whether a population may move into the medium.
     open: [bool; Medium::COUNT],
-    /// Share of each producer light budget per size class.
+    /// Share of each producer budget per size class.
     spectrum: [f32; RESOURCES],
-    prey_half2: [f32; 2 * BINS],
-    turnover: [f32; 2 * BINS],
+    /// Square of the prey activity at which predators find half of what they want.
+    prey_half2: [f32; PREY],
+    /// Years in which prey of a size class uses up its own weight.
+    turnover: [f32; PREY],
     /// [`MIN_FLOW`] in kg C/m²/yr.
     min_flow: f32,
+    /// Cost of a wide thermal niche per K.
+    niche_cost: f32,
 }
 
 /// Largest log10 mass of a single-celled body.
@@ -138,7 +152,7 @@ impl Conditions {
             let total: f32 = weights.iter().sum();
             weights.iter_mut().for_each(|w| *w /= total);
         }
-        let turnover: [f32; 2 * BINS] =
+        let turnover: [f32; PREY] =
             std::array::from_fn(|i| 1.0 / upkeep_by_mass(BIN_LOW + (i % BINS) as f32 * BIN_WIDTH));
         let prey_half2 = turnover.map(|years| {
             let half = PREY_HALF * life.productivity / BINS as f32 * years;
@@ -157,6 +171,7 @@ impl Conditions {
             prey_half2,
             turnover,
             min_flow: MIN_FLOW * life.productivity,
+            niche_cost: 1.0 / (30.0 * preset.solvent.degree()),
         }
     }
 
@@ -171,12 +186,15 @@ fn upkeep_by_mass(log_mass: f32) -> f32 {
     UPKEEP * exp10(-0.25 * log_mass)
 }
 
-/// Per-population rates that stay fixed while the food web is balanced.
+/// Per-population rates that stay fixed while the food web is balanced, per unit of activity.
 #[derive(Clone, Copy, Default)]
 struct Rates {
     upkeep: f32,
-    /// Food taken per unit of biomass when it is plentiful.
+    /// Food taken when it is plentiful.
     appetite: f32,
+    /// Activity per unit of biomass.
+    pace: f32,
+    exposure: f32,
     /// First of the two food classes used, and the share taken from the second.
     food: u32,
     food_split: f32,
@@ -191,8 +209,14 @@ impl Rates {
     fn classes(&self) -> (usize, usize) {
         (
             (self.food as usize).min(FOODS - 2),
-            (self.size as usize).min(2 * BINS - 2),
+            (self.size as usize).min(PREY - 2),
         )
+    }
+
+    /// Yearly energy use of a population with this biomass, in kg C/m².
+    #[inline(always)]
+    fn flow(&self, biomass: f32) -> f32 {
+        biomass * self.pace * self.upkeep
     }
 }
 
@@ -209,15 +233,9 @@ fn size_class(log_mass: f32) -> (u32, f32) {
 
 /// What a population in this cell pays and can take. `on_land` says which prey fliers hunt.
 #[inline(always)]
-fn rates(
-    p: &Population,
-    world: &Conditions,
-    climate: &CellClimate,
-    degree: f32,
-    on_land: bool,
-) -> Rates {
+fn rates(p: &Population, world: &Conditions, climate: &CellClimate, on_land: bool) -> Rates {
     let (t, e, m) = (&p.traits, p.energy as usize, p.medium as usize);
-    let base = upkeep_by_mass(t.log_mass) * UPKEEP_FACTOR[e] * climate.pace[m];
+    let base = upkeep_by_mass(t.log_mass) * UPKEEP_FACTOR[e];
     let oversize = max(t.log_mass - world.mass_cap[m][e], 0.0);
     // Flight does not work for specks of dust.
     let undersize = if p.medium == Medium::Air {
@@ -238,8 +256,8 @@ fn rates(
         0.0
     };
     let performance = exp2(-(off * off + poisoned * poisoned + awkward * awkward))
-        / ((1.0 + t.temp_tolerance / (30.0 * degree)) * (1.0 + 0.2 * t.chem_tolerance));
-    let appetite = base * world.gain[e] * performance / YIELD[e];
+        / ((1.0 + t.temp_tolerance * world.niche_cost) * (1.0 + 0.2 * t.chem_tolerance));
+    let appetite = base * world.gain[e] * performance * FOOD_PER_GAIN[e];
 
     let prey_pool =
         BINS as u32 * u32::from(p.medium == Medium::Land || (p.medium == Medium::Air && on_land));
@@ -259,6 +277,8 @@ fn rates(
     Rates {
         upkeep,
         appetite,
+        pace: climate.pace[m],
+        exposure: EXPOSURE[m],
         food,
         food_split,
         size: own_pool + bin,
@@ -270,21 +290,21 @@ fn rates(
 struct FoodWeb {
     /// Share of its appetite that a population gets.
     served: [f32; FOODS],
-    /// Loss to predators per unit of biomass.
-    hunted: [f32; 2 * BINS],
+    /// Loss to predators per unit of exposed activity.
+    hunted: [f32; PREY],
 }
 
 impl FoodWeb {
     #[inline(always)]
     fn served(&self, r: &Rates) -> f32 {
         let (i, _) = r.classes();
-        self.served[i] + (self.served[i + 1] - self.served[i]) * r.food_split
+        lerp(self.served[i], self.served[i + 1], r.food_split)
     }
 
     #[inline(always)]
     fn hunted(&self, r: &Rates) -> f32 {
         let (_, i) = r.classes();
-        self.hunted[i] + (self.hunted[i + 1] - self.hunted[i]) * r.size_split
+        lerp(self.hunted[i], self.hunted[i + 1], r.size_split) * r.exposure
     }
 
     /// Gain over loss.
@@ -299,7 +319,7 @@ impl FoodWeb {
 pub struct Flows {
     /// Carbon fixed, by producer type.
     pub fixed: [f32; 3],
-    /// Upkeep, i.e. dead and respired biomass.
+    /// Carbon that leaves living things: upkeep, and what predators eat but cannot use.
     pub lost: f32,
 }
 
@@ -326,8 +346,7 @@ pub fn step_cell(
     let climate = &ctx.climate[index];
     let media = ctx.terrain.media[index];
     let on_land = media >> Medium::Land as u8 & 1 == 1;
-    let degree = ctx.preset.solvent.degree();
-    let rate = |p: &Population| rates(p, world, climate, degree, on_land);
+    let rate = |p: &Population| rates(p, world, climate, on_land);
     let mut rng = ctx.rng.at(ctx.step, index as u32);
 
     // Last step's populations, minus those that left.
@@ -363,14 +382,15 @@ pub fn step_cell(
     // anywhere on the planet.
     let turn = (ctx.step + index as u64) as usize % 6;
     let raft = (rng.uniform() < RAFTING).then(|| rng.below(old.len() as u32));
-    let mut newcomers = [(0u32, 0u8); 2 * SLOTS];
+    // Cell and slot in one word.
+    let mut newcomers = [0u32; 2 * SLOTS];
     let mut newcomer_count = 0;
     for cell in [Some(ring[turn]), raft].into_iter().flatten() {
         let from = &old[cell as usize];
         for j in 0..from.len() {
             let fits = media >> from.slots[j].medium as u8 & 1 == 1;
             if fits && slot_of[from.species[j] as usize] == 0 {
-                newcomers[newcomer_count] = (cell, j as u8);
+                newcomers[newcomer_count] = cell * SLOTS as u32 + j as u32;
                 newcomer_count += 1;
             }
         }
@@ -385,28 +405,19 @@ pub fn step_cell(
     }
     let supply: [f32; RESOURCES] =
         std::array::from_fn(|i| climate.supply[i / BINS] * world.spectrum[i]);
-    let (web, flows) = balance(world, &supply, &mut out.slots[..n], &rate_of[..n]);
+    let mut web = FoodWeb {
+        served: [0.0; FOODS],
+        hunted: [0.0; PREY],
+    };
+    let flows = balance(world, &supply, &mut out.slots[..n], &rate_of[..n], &mut web);
 
-    // Newcomers settle if they would grow here.
-    for &(cell, slot) in &newcomers[..newcomer_count] {
-        let from = &old[cell as usize];
-        let slot = slot as usize % SLOTS;
-        let mut settler = from.slots[slot];
-        if out.find(from.species[slot]).is_some() {
-            continue;
-        }
-        let r = rate(&settler);
-        if web.growth(&r, settler.energy) <= 1.0 {
-            continue;
-        }
-        settler.biomass = max(from.emigrants[slot], 2.0 * world.min_flow / r.upkeep);
-        settle(out, &mut rate_of, from.species[slot], settler, r);
-    }
-
-    // Local extinctions.
+    // A small population lasts as long as it grows, unless too few individuals are left.
+    let too_few = world.min_flow * TOO_FEW;
     let mut i = 0;
     while i < out.len() {
-        if out.slots[i].biomass * rate_of[i].upkeep < world.min_flow {
+        let flow = rate_of[i].flow(out.slots[i].biomass);
+        let shrinks = || web.growth(&rate_of[i], out.slots[i].energy) <= 1.0;
+        if flow < too_few || (flow < world.min_flow && shrinks()) {
             rate_of[i] = rate_of[out.len() - 1];
             out.remove(i);
         } else {
@@ -414,16 +425,24 @@ pub fn step_cell(
         }
     }
 
+    // Newcomers settle if they would grow here.
+    for &newcomer in &newcomers[..newcomer_count] {
+        let from = &old[newcomer as usize / SLOTS];
+        let slot = newcomer as usize % SLOTS;
+        let mut settler = from.slots[slot];
+        // Each neighbour has its turn every sixth step, with the migrants of all six.
+        settler.biomass = 6.0 * from.emigrants[slot];
+        let r = rate(&settler);
+        if r.flow(settler.biomass) >= too_few
+            && web.growth(&r, settler.energy) > 1.0
+            && out.find(from.species[slot]).is_none()
+        {
+            settle(out, &mut rate_of, from.species[slot], settler, r);
+        }
+    }
+
     mutate(
-        ctx,
-        index,
-        out,
-        &mut rate_of,
-        &web,
-        media,
-        &mut rng,
-        namings,
-        rate,
+        ctx, index, out, &rate_of, &web, media, &mut rng, namings, rate,
     );
 
     for i in 0..out.len() {
@@ -439,46 +458,43 @@ fn settle(
     species: Handle,
     population: Population,
     rates: Rates,
-) -> Option<usize> {
+) {
     if out.len() == SLOTS {
-        let flow = |i: usize| out.slots[i].biomass * rate_of[i].upkeep;
+        let flow = |i: usize| rate_of[i].flow(out.slots[i].biomass);
         let mut weakest = 0;
         for i in 1..SLOTS {
             if flow(i) < flow(weakest) {
                 weakest = i;
             }
         }
-        if out.species[weakest] == UNNAMED || flow(weakest) >= population.biomass * rates.upkeep {
-            return None;
+        if flow(weakest) >= rates.flow(population.biomass) {
+            return;
         }
         rate_of[weakest] = rate_of[SLOTS - 1];
         out.remove(weakest);
     }
     let slot = out.push(species, population);
     rate_of[slot] = rates;
-    Some(slot)
 }
 
-/// Moves the populations towards the level at which every one gains what it loses.
+/// Moves the populations towards the level at which every one gains what it loses, and fills in
+/// the food web of the last iteration.
 #[inline(always)]
 fn balance(
     world: &Conditions,
     supply: &[f32; RESOURCES],
     populations: &mut [Population],
     rates: &[Rates],
-) -> (FoodWeb, Flows) {
-    let mut web = FoodWeb {
-        served: [0.0; FOODS],
-        hunted: [0.0; 2 * BINS],
-    };
+    web: &mut FoodWeb,
+) -> Flows {
     // One array per quantity, so that the arithmetic vectorises.
-    let mut biomass = [0.0f32; SLOTS];
+    let mut activity = [0.0f32; SLOTS];
     let mut appetite = [0.0f32; SLOTS];
     let mut yields = [0.0f32; SLOTS];
     let mut upkeep = [1.0f32; SLOTS];
     let mut is_hunter = [false; SLOTS];
     for (i, (p, r)) in populations.iter().zip(rates).enumerate() {
-        biomass[i] = p.biomass;
+        activity[i] = p.biomass * r.pace;
         appetite[i] = r.appetite;
         yields[i] = YIELD[p.energy as usize];
         upkeep[i] = r.upkeep;
@@ -489,23 +505,24 @@ fn balance(
     let mut flows = Flows::default();
     for iteration in 0..ITERATIONS {
         let mut wanted = [0.0f32; FOODS];
-        let mut stock = [0.0f32; 2 * BINS];
+        let mut stock = [0.0f32; PREY];
         for (i, r) in rates.iter().enumerate() {
             let (food, size) = r.classes();
-            let demand = appetite[i] * biomass[i];
+            let demand = appetite[i] * activity[i];
             wanted[food] += demand * (1.0 - r.food_split);
             wanted[food + 1] += demand * r.food_split;
-            stock[size] += biomass[i] * (1.0 - r.size_split);
-            stock[size + 1] += biomass[i] * r.size_split;
+            let exposed = activity[i] * r.exposure;
+            stock[size] += exposed * (1.0 - r.size_split);
+            stock[size + 1] += exposed * r.size_split;
         }
         // A fixed budget is shared by everyone who wants it.
         for i in 0..RESOURCES {
             web.served[i] = supply[i] / (supply[i] + wanted[i] + 1e-12);
         }
         // Rare prey is hard to find, and hungry predators get in each other's way.
-        for i in 0..2 * BINS {
+        for i in 0..PREY {
             let (prey, demand) = (stock[i], wanted[RESOURCES + i]);
-            let crowding = PREY_SHARING * prey * demand * world.turnover[i];
+            let crowding = prey * demand * world.turnover[i];
             let per_prey = prey / (prey * prey + world.prey_half2[i] + crowding + 1e-20);
             web.served[RESOURCES + i] = prey * per_prey;
             web.hunted[i] = demand * per_prey;
@@ -516,11 +533,13 @@ fn balance(
         }
         if iteration == ITERATIONS - 1 {
             for (i, p) in populations.iter().enumerate() {
-                if p.energy != Energy::Prey {
-                    flows.fixed[p.energy as usize] +=
-                        appetite[i] * biomass[i] * served[i] * yields[i];
+                let eaten = appetite[i] * activity[i] * served[i];
+                flows.lost += upkeep[i] * activity[i];
+                if is_hunter[i] {
+                    flows.lost += eaten * (1.0 - yields[i]);
+                } else {
+                    flows.fixed[p.energy as usize] += eaten * yields[i];
                 }
-                flows.lost += upkeep[i] * biomass[i];
             }
         }
         for i in 0..SLOTS {
@@ -528,13 +547,13 @@ fn balance(
             let change = clamp(growth, 1.0 / 16.0, 16.0).sqrt();
             // Predators react more slowly than their prey, which keeps the two from oscillating.
             let slow_change = change.sqrt();
-            biomass[i] *= if is_hunter[i] { slow_change } else { change };
+            activity[i] *= if is_hunter[i] { slow_change } else { change };
         }
     }
-    for (p, biomass) in populations.iter_mut().zip(biomass) {
-        p.biomass = biomass;
+    for (i, (p, r)) in populations.iter_mut().zip(rates).enumerate() {
+        p.biomass = activity[i] / r.pace;
     }
-    (web, flows)
+    flows
 }
 
 /// Tries a random number of mutants on every population.
@@ -543,7 +562,7 @@ fn mutate(
     ctx: &Context,
     index: usize,
     out: &mut Cell,
-    rate_of: &mut [Rates; SLOTS],
+    rate_of: &[Rates; SLOTS],
     web: &FoodWeb,
     media: u8,
     rng: &mut Rng,
@@ -560,6 +579,7 @@ fn mutate(
         means[i] = MUTANTS * pace[p.medium as usize] * exp10(-p.traits.log_mass * (1.0 / 16.0));
         total += means[i];
     }
+    let mut parent_rates = *rate_of;
     for _ in 0..rng.poisson(total) {
         let mut left = rng.uniform() * total;
         let mut parent = 0;
@@ -573,20 +593,19 @@ fn mutate(
         let r = rate(&mutant);
         let growth = web.growth(&r, mutant.energy);
         // A mutant that arises once can still die out by chance: with an advantage of s, a lineage
-        // establishes itself with a probability of about s.
-        let advantage = growth / max(web.growth(&rate_of[parent], out.slots[parent].energy), 1.0);
+        // establishes itself with a probability of about 2s.
+        let resident = web.growth(&parent_rates[parent], out.slots[parent].energy);
+        let advantage = growth / max(resident, 1.0);
         if advantage <= 1.0 || rng.uniform() * advantage >= 2.0 * (advantage - 1.0) {
             continue;
         }
         let species = out.species[parent];
+        // Names are handed out by slot, so slots must not move while any are waiting.
         if new_way_of_life {
-            let share = out.slots[parent].biomass * FOUNDER_SHARE;
-            mutant.biomass = max(share, 2.0 * ctx.conditions.min_flow / r.upkeep);
-            // Names are handed out by slot, so slots must not move while any are waiting.
-            if species != UNNAMED && out.len() < SLOTS {
-                out.slots[parent].biomass -= share;
+            if out.len() < SLOTS {
+                mutant.biomass *= FOUNDER_SHARE;
+                out.slots[parent].biomass -= mutant.biomass;
                 let slot = out.push(UNNAMED, mutant);
-                rate_of[slot] = r;
                 namings.push(Naming {
                     cell: index as u32,
                     slot: slot as u8,
@@ -596,12 +615,11 @@ fn mutate(
             }
         } else {
             out.slots[parent] = mutant;
-            rate_of[parent] = r;
-            if species != UNNAMED
-                && ctx
-                    .scale
-                    .distance2(&mutant.traits, &ctx.origins[species as usize])
-                    > 1.0
+            parent_rates[parent] = r;
+            if ctx
+                .scale
+                .distance2(&mutant.traits, &ctx.origins[species as usize])
+                > 1.0
                 && !namings
                     .iter()
                     .any(|w| w.cell == index as u32 && w.slot == parent as u8)
@@ -624,11 +642,13 @@ fn change_way_of_life(ctx: &Context, mutant: &mut Population, media: u8, rng: &m
     for pathway in &life.pathways {
         roll -= pathway.chance as f64 * ctx.rarity;
         if roll < 0.0 {
-            let changed = mutant.energy != pathway.energy;
             // Nothing in the air lives on light or chemicals.
             let fits = mutant.medium != Medium::Air || pathway.energy == Energy::Prey;
-            mutant.energy = if fits { pathway.energy } else { mutant.energy };
-            return changed && fits;
+            if !fits || mutant.energy == pathway.energy {
+                return false;
+            }
+            mutant.energy = pathway.energy;
+            return true;
         }
     }
     if roll < life.medium_shift as f64 * ctx.rarity {
@@ -645,4 +665,108 @@ fn change_way_of_life(ctx: &Context, mutant: &mut Population, media: u8, rng: &m
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn food_per_gain_is_the_inverse_of_yield() {
+        for (yields, food) in YIELD.iter().zip(FOOD_PER_GAIN) {
+            assert_eq!(yields * food, 1.0);
+        }
+    }
+
+    /// Two producers and a predator that eats both.
+    fn small_web() -> (Conditions, Vec<Population>, Vec<Rates>, [f32; RESOURCES]) {
+        let preset = Preset::find("earth").unwrap();
+        let air = Air {
+            oxidant: 0.21,
+            carbon: 3e-4,
+            reduced: 0.0,
+        };
+        let world = Conditions::new(&preset, &air);
+        let climate = CellClimate {
+            felt: [288.0; Medium::COUNT],
+            pace: [0.5; Medium::COUNT],
+            ..Default::default()
+        };
+        let population = |energy, log_mass| Population {
+            traits: Traits {
+                log_mass,
+                prey_ratio: 2.5,
+                temp_optimum: 288.0,
+                temp_tolerance: 10.0,
+                chem_tolerance: 1.0,
+                dispersal: -3.0,
+                ..Default::default()
+            },
+            biomass: 1e-3,
+            energy,
+            medium: Medium::Water,
+        };
+        let populations = vec![
+            population(Energy::OxygenicLight, -14.0),
+            population(Energy::OxygenicLight, -12.5),
+            population(Energy::Prey, -11.0),
+        ];
+        let rates = populations
+            .iter()
+            .map(|p| rates(p, &world, &climate, false))
+            .collect();
+        let supply = std::array::from_fn(|i| world.spectrum[i]);
+        (world, populations, rates, supply)
+    }
+
+    #[test]
+    fn food_web_settles_and_every_flow_adds_up() {
+        let (world, mut populations, rates, supply) = small_web();
+        let mut web = FoodWeb {
+            served: [0.0; FOODS],
+            hunted: [0.0; PREY],
+        };
+        let mut flows = Flows::default();
+        for _ in 0..200 {
+            flows = balance(&world, &supply, &mut populations, &rates, &mut web);
+        }
+        for (p, r) in populations.iter().zip(&rates) {
+            assert!(
+                (web.growth(r, p.energy) - 1.0).abs() < 1e-3,
+                "{p:?} is not in balance"
+            );
+        }
+        let activity = |i: usize| populations[i].biomass * rates[i].pace;
+        let eaten = rates[2].appetite * activity(2) * web.served(&rates[2]);
+        let killed: f32 = (0..3).map(|i| activity(i) * web.hunted(&rates[i])).sum();
+        assert!(
+            eaten > 0.0 && (killed / eaten - 1.0).abs() < 1e-3,
+            "eaten {eaten}, killed {killed}"
+        );
+        // In balance, everything that is fixed is lost again.
+        assert!(
+            (flows.lost / flows.fixed.iter().sum::<f32>() - 1.0).abs() < 1e-3,
+            "{flows:?}"
+        );
+    }
+
+    #[test]
+    fn slow_worlds_hold_more_biomass_for_the_same_food() {
+        let (world, mut fast, mut rates, supply) = small_web();
+        let mut slow = fast.clone();
+        let mut web = FoodWeb {
+            served: [0.0; FOODS],
+            hunted: [0.0; PREY],
+        };
+        for _ in 0..200 {
+            balance(&world, &supply, &mut fast, &rates, &mut web);
+        }
+        rates.iter_mut().for_each(|r| r.pace *= 0.01);
+        for _ in 0..200 {
+            balance(&world, &supply, &mut slow, &rates, &mut web);
+        }
+        for (fast, slow) in fast.iter().zip(&slow) {
+            assert!((slow.biomass / fast.biomass / 100.0 - 1.0).abs() < 0.01);
+        }
+    }
 }

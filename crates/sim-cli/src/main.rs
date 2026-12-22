@@ -74,15 +74,16 @@ enum Command {
     Presets,
 }
 
-type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
+type Result<T, E = Box<dyn std::error::Error + Send + Sync>> = std::result::Result<T, E>;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    rayon::ThreadPoolBuilder::new()
+    let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(cli.threads)
-        .build_global()
-        .expect("the pool is only built once");
-    match run(cli.command) {
+        .build()
+        .expect("the system can start threads");
+    // Stepping from inside the pool saves waking it up for every step.
+    match pool.install(|| run(cli.command)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
@@ -209,7 +210,7 @@ fn report(world: &World, json: bool, steps_per_second: f64) -> Result<()> {
     if !finite {
         return Err(format!("a number is no longer finite in year {}", m.year).into());
     }
-    if m.living_species == 0 {
+    if m.occupied == 0.0 {
         return Err(format!("life died out by year {}", m.year).into());
     }
     Ok(())
