@@ -26,6 +26,6 @@ dev:
 daemon:
     node agents/daemon.ts
 
-# Run every gate against the current branch.
-gates base="main":
+# Run every gate on the current branch, compared with the commit it started from.
+gates base:
     node agents/gates/run.ts --base {{base}}

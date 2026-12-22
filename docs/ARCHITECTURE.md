@@ -21,7 +21,7 @@ agents/            daemon, prompts and gates of the LLM feature loop
 | `just wasm` | Build `sim-wasm` into `web/src/sim/pkg`. |
 | `just dev` | Build wasm if needed, then serve the page on http://localhost:5173. |
 | `just daemon` | Run the agent daemon on http://localhost:5174. |
-| `just gates` | Run every gate against the current branch. |
+| `just gates <base>` | Run every gate on the current branch, compared with `<base>`. |
 | `cargo run --release -p sim-cli -- run --preset earth --seed 1 --myr 50 --level 3 --json` | Headless run. |
 
 ## Replay rules

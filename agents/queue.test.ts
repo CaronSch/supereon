@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Job, RunQueue, parseBacklog, parseInterval, parseTrigger, slug } from "./queue.ts";
+import { DAY, type Job, RunQueue, jobId, jobTime, limitReason, parseBacklog, parseInterval, parseTrigger, slug } from "./queue.ts";
 
 const job = (event: string, item?: string): Job => ({ id: `${event}-${item}`, event, item, preset: "earth", seed: 1, level: 5 });
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -46,6 +46,7 @@ test("rejects trigger values that must not reach a command line or a file name",
     { ...good, preset: "../secrets" },
     { ...good, seed: "1; rm" },
     { ...good, seed: -1 },
+    { ...good, item: "reefs" },
     { ...good, level: 2.5 },
   ]) {
     assert.ok("problem" in parseTrigger(bad, ["earth"]), JSON.stringify(bad));
@@ -58,4 +59,15 @@ test("reads names, backlog headings and intervals", () => {
   assert.equal(parseInterval("6h"), 21_600_000);
   assert.throws(() => parseInterval("0m"));
   assert.throws(() => parseInterval("6"));
+});
+
+test("limits automatic runs over a rolling day", () => {
+  const now = Date.parse("2026-12-22T12:00:00Z");
+  const hoursAgo = (hours: number) => now - hours * 3_600_000;
+  assert.equal(limitReason([hoursAgo(30), hoursAgo(24), hoursAgo(1)], 2, now), null);
+  // The older of the two recent runs is the one that has to pass out of the window.
+  assert.match(limitReason([hoursAgo(1), hoursAgo(20), hoursAgo(30)], 2, now)!, /after 2026-12-22T16:00/);
+  assert.equal(limitReason([hoursAgo(1), hoursAgo(20)], 2, hoursAgo(20) + DAY), null);
+  assert.ok(limitReason([], 0, now));
+  assert.equal(jobTime(jobId(job("stagnantDiversity"), new Date(now))), now);
 });

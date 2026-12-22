@@ -8,9 +8,9 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import { type Config, type Outcome, developFeature, makeRunDir, removeLeftovers } from "./feature.ts";
+import { type Config, type Outcome, developFeature, makeRunDir, pastAutomaticRuns, removeLeftovers } from "./feature.ts";
 import { killActive } from "./gates/exec.ts";
-import { type Job, RunQueue, type Trigger, jobId, jobKey, parseBacklog, parseInterval, parseTrigger } from "./queue.ts";
+import { DAY, type Job, RunQueue, type Trigger, jobId, jobKey, limitReason, parseBacklog, parseInterval, parseTrigger } from "./queue.ts";
 
 const PAGE = "http://localhost:5173";
 const MAX_BODY = 256 * 1024;
@@ -29,6 +29,8 @@ const config = JSON.parse(await readFile(flags.config, "utf8")) as Config;
 const pages = new Set<ServerResponse>();
 const finished: { id: string; event: string; outcome: Outcome }[] = [];
 let phase = "";
+const automaticRuns = await pastAutomaticRuns(root);
+let lastRefused: { event: string; at: string; reason: string } | null = null;
 
 function broadcast(event: string, data: { id: string } & Record<string, unknown>): void {
   console.log(event, JSON.stringify(data));
@@ -58,10 +60,19 @@ const queue = new RunQueue(config.queueLimit, async (job) => {
 });
 
 function enqueue(trigger: Trigger): { status: number; body: object } {
-  const job: Job = { ...trigger, id: jobId(trigger, new Date()) };
+  const now = new Date();
+  const automatic = trigger.event !== "backlog";
+  const reason = automatic && limitReason(automaticRuns, config.runsPerDay, now.getTime());
+  if (reason) {
+    lastRefused = { event: jobKey(trigger), at: now.toISOString(), reason };
+    console.log("refused", JSON.stringify(lastRefused));
+    return { status: 429, body: { queued: false, reason } };
+  }
+  const job: Job = { ...trigger, id: jobId(trigger, now) };
   const added = queue.add(job);
   if (added === "duplicate") return { status: 200, body: { queued: false, reason: "This is already waiting or running." } };
   if (added === "full") return { status: 429, body: { queued: false, reason: "The queue is full." } };
+  if (automatic) automaticRuns.push(now.getTime());
   broadcast("queued", { id: job.id, event: jobKey(job) });
   return { status: 202, body: { queued: true, id: job.id } };
 }
@@ -109,6 +120,11 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
         running: queue.running && { ...show(queue.running), phase },
         queue: queue.waiting.map(show),
         finished,
+        automaticRuns: {
+          last24Hours: automaticRuns.filter((time) => time > Date.now() - DAY).length,
+          limit: config.runsPerDay,
+          lastRefused,
+        },
         backlog: await backlog(),
       });
     }
@@ -130,6 +146,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
       }
       const trigger = parseTrigger(body, await presets());
       if ("problem" in trigger) return send(400, { error: trigger.problem });
+      if (request.url === "/trigger" && trigger.event === "backlog") return send(400, { error: "use /backlog" });
       const { status, body: answer } = enqueue(trigger);
       return send(status, answer);
     }

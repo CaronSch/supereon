@@ -58,6 +58,23 @@ export function jobId(trigger: Trigger, now: Date): string {
   return `${stamp}-${slug(trigger.item ?? trigger.event)}`;
 }
 
+/** The time in a job id, in milliseconds. */
+export function jobTime(id: string): number {
+  const [, year, month, day, hour, minute, second] = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-/.exec(id) ?? [];
+  return Date.parse(`${year}-${month}-${day}T${hour}:${minute}:${second}Z`);
+}
+
+export const DAY = 86_400_000;
+
+/** Why one more automatic run is refused, or null. `runs` are the times of the earlier ones. */
+export function limitReason(runs: number[], perDay: number, now: number): string | null {
+  const recent = runs.filter((time) => time > now - DAY).sort((a, b) => a - b);
+  if (recent.length < perDay) return null;
+  const limit = `The limit of ${perDay} automatic runs in 24 hours is reached`;
+  if (perDay === 0) return `${limit}.`;
+  return `${limit}; the next is possible after ${new Date(recent.at(-perDay)! + DAY).toISOString()}.`;
+}
+
 /** "stagnantDiversity" becomes "stagnant-diversity". */
 export function slug(text: string): string {
   return text
@@ -71,11 +88,11 @@ export function slug(text: string): string {
 export function parseTrigger(body: unknown, presets: string[]): Trigger | { problem: string } {
   const { event, item, metrics, preset = "earth", seed = 1, level = 5 } = (body ?? {}) as Record<string, unknown>;
   if (typeof event !== "string" || !/^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(event)) return { problem: "event must be a short code" };
-  if (item !== undefined && typeof item !== "string") return { problem: "item must be text" };
+  if (event === "backlog" ? typeof item !== "string" : item !== undefined) return { problem: "item belongs to backlog runs" };
   if (typeof preset !== "string" || !presets.includes(preset)) return { problem: `unknown preset; there are ${presets.join(", ")}` };
   if (!Number.isSafeInteger(seed) || (seed as number) < 0) return { problem: "seed must be a whole number" };
   if (!Number.isSafeInteger(level) || (level as number) < 0) return { problem: "level must be a whole number" };
-  return { event, item, metrics, preset, seed: seed as number, level: level as number };
+  return { event, item: item as string | undefined, metrics, preset, seed: seed as number, level: level as number };
 }
 
 /** Items of docs/BACKLOG.md: headings of the form "## slug: Title". */

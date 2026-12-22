@@ -37,5 +37,6 @@
   },
   "attempts": 3,
   "queueLimit": 5,
+  "runsPerDay": 4,
   "gates": null
 }

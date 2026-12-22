@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { exec, git, lines, must, tail } from "./gates/exec.ts";
 import type { Summary } from "./gates/run.ts";
-import type { Job } from "./queue.ts";
+import { type Job, jobTime } from "./queue.ts";
 
 export interface Config {
   agent: {
@@ -20,6 +20,8 @@ export interface Config {
   };
   attempts: number;
   queueLimit: number;
+  /** Runs that nobody asked for (observers, schedule) in any 24 hours. Backlog runs are free of it. */
+  runsPerDay: number;
   /** Gates to run; null runs all of them. */
   gates: string[] | null;
 }
@@ -251,6 +253,17 @@ export async function removeLeftovers(root: string): Promise<void> {
     const match = /^worktree (.+)\n(?:.*\n)*branch refs\/heads\/(agent\/.+)$/m.exec(entry);
     if (match && match[1]!.startsWith(join(root, ".worktrees/"))) await cleanUp(root, match[1]!, match[2]!);
   }
+}
+
+/** When the automatic runs that left a run directory were asked for, in milliseconds. */
+export async function pastAutomaticRuns(root: string): Promise<number[]> {
+  const runs = join(root, ".agent-runs");
+  const times: number[] = [];
+  for (const id of await readdir(runs).catch(() => [])) {
+    const trigger = await readFile(join(runs, id, "trigger.json"), "utf8").catch(() => null);
+    if (trigger && (JSON.parse(trigger) as Job).event !== "backlog") times.push(jobTime(id));
+  }
+  return times;
 }
 
 export async function makeRunDir(root: string, id: string): Promise<string> {
