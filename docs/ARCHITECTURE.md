@@ -90,3 +90,18 @@ Snapshots go to the origin private file system every 10 Myr, tagged with the bui
 Threads need cross-origin isolation, so the dev server sends COOP and COEP headers. Vite's own reload is off: the daemon tells the page when a merge is built, the page saves the world, reloads itself and carries on.
 
 The ecosystem view is observation only. It samples creatures from `CellDetail` and never writes back.
+
+## Long runs
+
+Every preset has run for 1 Gyr on the full grid (seed 1, level 5) without a number that is not finite and with life throughout: `sim-cli run --preset <id> --seed 1 --level 5 --myr 1000 --every 10 --json`. Transitions that a preset starts with are not listed.
+
+| Preset | Living species, peak / end | Temperature | Gases at the end, bar | Transitions |
+|---|---|---|---|---|
+| earth | 899 / 671 | 287.6 K | O₂ 0.29, CO₂ 3.5e-4 | land, many cells |
+| archean | 542 / 427 | 284.3 K | O₂ 0.20 (from 1e-9), CO₂ 6.9e-3 | predation, oxygenic photosynthesis, many cells, land |
+| tidally-locked | 1,990 / 1,755 | 281.6 K | O₂ 0.22, CO₂ 1.4e-2 | many cells, land |
+| ocean-world | 346 / 319 | 282.0 K | O₂ 0.30, CO₂ 1.2e-4 | land, many cells |
+| ammonia-water | 329 / 325 | 219.8 K | N₂O 8.8e-3, CO₂ 6.8e-4 | predation, oxygenic photosynthesis, many cells |
+| titan | 35 / 35 | 96.8 K | H₂ 1.4e-3, CH₄ 0.47 | predation, land, many cells |
+
+The small grid is no substitute for this. Its neighbouring cells differ more, so species stay less specialised and survive shocks that end all life on the full grid. Rerun the full grid after changing anything that shifts the climate quickly, above all for ammonia-water and titan. They have no ice-covered sea, which keeps a constant temperature and probably shelters life on the other worlds. One run takes about an hour on three threads.
