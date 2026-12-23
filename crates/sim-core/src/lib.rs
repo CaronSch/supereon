@@ -2,6 +2,7 @@
 //!
 //! See `docs/ARCHITECTURE.md` for the rules that keep runs reproducible.
 
+mod cause;
 mod climate;
 mod ecology;
 mod events;
@@ -16,6 +17,7 @@ mod species;
 mod terrain;
 mod world;
 
+pub use cause::Cause;
 pub use ecology::STEP_YEARS;
 pub use events::{Action, Event, EventKind, LoggedAction};
 pub use grid::Grid;

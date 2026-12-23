@@ -2,7 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::population::{Energy, Handle, Medium, Population, Traits, UNNAMED};
+use crate::{
+    cause::{Cause, Decline},
+    population::{Energy, Handle, Medium, Population, Traits, UNNAMED},
+};
 
 /// Extinct species kept for the tree of life. Reaching the limit prunes back to the lower number.
 const ARCHIVE_LIMIT: usize = 4000;
@@ -18,6 +21,8 @@ pub struct SpeciesRecord {
     pub parent: u32,
     pub born_year: u64,
     pub died_year: Option<u64>,
+    /// Why it died out; `None` while it lives, and if an older build did not record it.
+    pub cause: Option<Cause>,
     pub energy: Energy,
     pub medium: Medium,
     /// Traits at the time the species was named.
@@ -35,6 +40,10 @@ pub struct SpeciesTable {
     pub living: Vec<Option<SpeciesRecord>>,
     pub extinct: Vec<SpeciesRecord>,
     pub next_id: u32,
+    /// By handle.
+    pub declines: Vec<Decline>,
+    /// Species that ever died out, by [`Cause`], including those that were forgotten.
+    pub extinctions: [u32; Cause::COUNT],
     /// Copy of the living species' traits for the parallel part of a step.
     pub origins: Vec<Traits>,
 }
@@ -92,12 +101,14 @@ impl SpeciesTable {
         if handle == self.living.len() {
             self.living.push(None);
             self.origins.push(first.traits);
+            self.declines.push(Decline::default());
         }
         let record = SpeciesRecord {
             id: self.next_id,
             parent,
             born_year: year,
             died_year: None,
+            cause: None,
             energy: first.energy,
             medium: first.medium,
             traits: first.traits,
@@ -107,6 +118,7 @@ impl SpeciesTable {
         };
         self.next_id += 1;
         self.origins[handle] = first.traits;
+        self.declines[handle] = Decline::default();
         self.living[handle] = Some(record);
         Some(handle as Handle)
     }
@@ -115,11 +127,17 @@ impl SpeciesTable {
     pub fn census(&mut self, year: u64, biomass: &[f64], cells: &[u32]) {
         for (h, slot) in self.living.iter_mut().enumerate() {
             let Some(species) = slot else { continue };
+            let decline = &mut self.declines[h];
+            decline.census(species.cells, cells[h]);
             species.biomass = biomass[h];
             species.cells = cells[h];
             species.peak_biomass = species.peak_biomass.max(biomass[h]);
             if cells[h] == 0 {
                 species.died_year = Some(year);
+                species.cause = decline.cause();
+                if let Some(cause) = species.cause {
+                    self.extinctions[cause as usize] += 1;
+                }
                 let species = slot.take().expect("checked above");
                 self.extinct.push(species);
             }

@@ -20,6 +20,19 @@ export enum Medium {
   Air = 2,
 }
 
+/** Why a species died out. Matches `sim_core::Cause`. */
+export enum Cause {
+  Outcompeted = 0,
+  ScarcePrey = 1,
+  LittleLight = 2,
+  Cold = 3,
+  Heat = 4,
+  Eaten = 5,
+  Air = 6,
+  Asteroid = 7,
+  Evolved = 8,
+}
+
 /** Matches `sim_core::Biome`. "Liquid" is whatever the preset's solvent is. */
 export enum Biome {
   DeepLiquid = 0,
@@ -77,6 +90,8 @@ export interface Metrics {
   livingSpecies: number;
   /** Species that ever existed. */
   totalSpecies: number;
+  /** Species that ever died out, indexed by `Cause`. */
+  extinctions: number[];
   /** Mean number of populations in cells that hold any life. */
   meanRichness: number;
   /** Fraction of cells that hold life. */
@@ -171,6 +186,8 @@ export interface SpeciesRecord {
   bornYear: number;
   /** null while alive. */
   diedYear: number | null;
+  /** null while alive, and when an older build did not record it. */
+  cause: Cause | null;
   energy: Energy;
   medium: Medium;
   /** Traits at the time the species was named. */

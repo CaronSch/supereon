@@ -1,12 +1,23 @@
 <script lang="ts">
+  import type { Cause } from "../sim/protocol";
   import { carbon, celsius, count, percent, pressure, sentence } from "./format";
-  import { ENERGIES, ENERGY_COLOURS, energyName } from "./labels";
+  import { CAUSES, ENERGIES, ENERGY_COLOURS, energyName } from "./labels";
   import type { Session } from "./session.svelte";
 
   let { session, onNewWorld }: { session: Session; onNewWorld: () => void } = $props();
 
+  const TOP_CAUSES = 4;
+
   const metrics = $derived(session.metrics);
   const world = $derived(session.world);
+  const extinctions = $derived(metrics?.extinctions.reduce((sum, n) => sum + n, 0) ?? 0);
+  const causes = $derived(
+    (metrics?.extinctions ?? [])
+      .map((n, cause) => ({ n, name: CAUSES[cause as Cause].name }))
+      .filter(({ n }) => n > 0)
+      .sort((a, b) => b.n - a.n)
+      .slice(0, TOP_CAUSES),
+  );
 </script>
 
 <section class="panel scroll" aria-label="World">
@@ -54,6 +65,18 @@
         {/each}
       </dl>
     </div>
+
+    {#if extinctions > 0}
+      <div>
+        <h3>Why species died out</h3>
+        <dl class="facts">
+          {#each causes as cause (cause.name)}
+            <dt>{cause.name}</dt>
+            <dd>{percent(cause.n / extinctions)}</dd>
+          {/each}
+        </dl>
+      </div>
+    {/if}
 
     <div>
       <h3>Transitions reached</h3>

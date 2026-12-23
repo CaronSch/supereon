@@ -4,6 +4,7 @@ use serde::Serialize;
 use serde_repr::Serialize_repr;
 
 use crate::{
+    cause::Cause,
     math::exp10,
     population::{Energy, Medium, SLOTS, Traits},
     species::SpeciesRecord,
@@ -26,6 +27,8 @@ pub struct Metrics {
     pub year: u64,
     pub living_species: u32,
     pub total_species: u32,
+    /// Species that ever died out, by [`Cause`].
+    pub extinctions: [u32; Cause::COUNT],
     pub mean_richness: f32,
     pub occupied: f32,
     /// Gt C.
@@ -123,6 +126,7 @@ impl World {
             year: self.year(),
             living_species: self.species.count() as u32,
             total_species: self.species.next_id - 1,
+            extinctions: self.species.extinctions,
             mean_richness: populations as f32 / occupied.max(1) as f32,
             occupied: occupied as f32 / self.cells.len() as f32,
             biomass: energy.iter().sum::<f64>() * gt,

@@ -98,6 +98,14 @@ test("every zoom level draws a living world", async ({ page }, info) => {
   await expectPicture(page, info, "tree-of-life");
   await page.keyboard.press("Escape");
 
+  // Why species died out: the world's totals, then the colours of the tree.
+  await expect(page.getByRole("heading", { name: "Why species died out" })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Tree of life" }).click();
+  await page.getByRole("button", { name: "Cause of extinction" }).click();
+  await expect(page.getByRole("region", { name: "Tree of life" }).getByText("Alive", { exact: true })).toBeVisible();
+  await expectPicture(page, info, "tree-by-cause");
+  await page.keyboard.press("Escape");
+
   // Going back in time.
   const timeline = page.getByRole("slider", { name: "Timeline" });
   const box = (await timeline.boundingBox())!;

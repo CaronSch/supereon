@@ -3,22 +3,24 @@
   import type { SpeciesRecord } from "../sim/protocol";
   import { axisTicks, prepare, TRACK_LEFT, TRACK_RIGHT, type YearRange } from "./canvas";
   import { celsius, mass, years } from "./format";
-  import { ENERGIES, ENERGY_COLOURS, energyName, hueColour, MEDIA, MEDIUM_COLOURS, MEDIUM_NAMES, MEDIUM_PHRASES } from "./labels";
+  import { CAUSES, ENERGIES, ENERGY_COLOURS, energyName, hueColour, MEDIA, MEDIUM_COLOURS, MEDIUM_NAMES, MEDIUM_PHRASES } from "./labels";
   import type { Session } from "./session.svelte";
   import { layoutTree } from "./treeLayout";
 
   let { session, hoverYear = $bindable() }: { session: Session; hoverYear: number | null } = $props();
 
-  type Trait = "energy" | "medium" | "mass" | "temperature" | "hue";
+  type Trait = "energy" | "medium" | "mass" | "temperature" | "hue" | "cause";
   const TRAITS: { id: Trait; name: string }[] = [
     { id: "energy", name: "Energy" },
     { id: "medium", name: "Medium" },
     { id: "mass", name: "Body mass" },
     { id: "temperature", name: "Temperature" },
     { id: "hue", name: "Colour" },
+    { id: "cause", name: "Cause of extinction" },
   ];
   const MASS_STOPS = ["#4c5fb8", "#3f9fae", "#7cc27a", "#f0d560"];
   const TEMPERATURE_STOPS = ["#5a8fe0", "#b9c8d8", "#f0b45e", "#df5b43"];
+  const ALIVE_COLOUR = "#6b757e";
   const TOP = 84;
   const BOTTOM = 24;
 
@@ -30,12 +32,15 @@
   let window = $state.raw<{ years: YearRange; lane: number; lanes: number } | null>(null);
   let hovered = $state.raw<{ record: SpeciesRecord; x: number; y: number } | null>(null);
   const record = $derived(hovered?.record);
+  const fate = $derived(record ? session.fateOf(record) : null);
   let dragging = false;
   let moved = 0;
 
   const tree = $derived(layoutTree(session.species));
   const oxidant = $derived(session.metrics?.gases[0].name ?? "oxidant");
   const present = $derived(session.metrics?.year ?? 0);
+  /** The ones in this tree. */
+  const causes = $derived([...new Set(tree.lanes.flatMap(({ cause }) => cause ?? []))].sort((a, b) => a - b).map((cause) => CAUSES[cause]));
   const shown = $derived(window ?? { years: session.range, lane: -0.5, lanes: Math.max(tree.lanes.length, 12) });
   const trackWidth = $derived(Math.max(1, width - TRACK_LEFT - TRACK_RIGHT));
   const trackHeight = $derived(Math.max(1, height - TOP - BOTTOM));
@@ -90,6 +95,8 @@
         return temperatureRamp[step(record.traits.tempOptimum, spans.warmLow, spans.warmHigh)];
       case "hue":
         return hueRamp[step(record.traits.hue, 0, 1)];
+      case "cause":
+        return record.cause === null ? ALIVE_COLOUR : CAUSES[record.cause].colour;
     }
   }
 
@@ -136,9 +143,10 @@
 
     const first = Math.max(0, Math.floor(shown.lane) - 1);
     const last = Math.min(lanes.length, Math.ceil(shown.lane + shown.lanes) + 1);
-    // The extinct go below the living, which matter more when lanes are thinner than a pixel.
-    for (const living of [false, true]) {
-      context.globalAlpha = living ? 1 : 0.6;
+    // What matters more goes on top, as lanes can be thinner than a pixel.
+    const livingOnTop = trait !== "cause";
+    for (const living of [!livingOnTop, livingOnTop]) {
+      context.globalAlpha = living === livingOnTop ? 1 : 0.6;
       for (let lane = first; lane < last; lane++) {
         const record = lanes[lane];
         if ((record.diedYear === null) !== living) continue;
@@ -327,6 +335,11 @@
         {celsius(spans.warmHigh)}
       {:else if trait === "hue"}
         <span class="muted">Each species in its own body colour</span>
+      {:else if trait === "cause"}
+        <span><span class="swatch" style:background={ALIVE_COLOUR}></span> Alive</span>
+        {#each causes as cause (cause.name)}
+          <span><span class="swatch" style:background={cause.colour}></span> {cause.name}</span>
+        {/each}
       {/if}
     </div>
     <button disabled={window === null} onclick={() => (window = null)} title="Show everything (0)">Show all</button>
@@ -352,11 +365,12 @@
   {#if hovered && record}
     <div
       class="tip panel"
-      style:left="{Math.min(hovered.x + 14, width - 250)}px"
-      style:top="{hovered.y > height - 130 ? hovered.y - 100 : hovered.y + 16}px"
+      style:left="{Math.min(hovered.x + 14, width - (fate ? 350 : 250))}px"
+      style:top="{hovered.y > height - 130 ? hovered.y - (fate ? 120 : 100) : hovered.y + 16}px"
     >
       <strong class="taxon">{session.nameOf(record.id)}</strong>
       <span>{years(record.bornYear)} to {record.diedYear === null ? "now" : years(record.diedYear)}</span>
+      {#if fate}<span>{fate}</span>{/if}
       <span class="muted">
         {energyName(record.energy, oxidant)}, {MEDIUM_PHRASES[record.medium]}
       </span>

@@ -1,4 +1,4 @@
-import { Biome, Energy, Medium, type EventKind } from "../sim/protocol";
+import { Biome, Cause, Energy, Medium, type EventKind } from "../sim/protocol";
 
 export const ENERGIES = [Energy.Chemical, Energy.AnoxygenicLight, Energy.OxygenicLight, Energy.Prey] as const;
 export const MEDIA = [Medium.Water, Medium.Land, Medium.Air] as const;
@@ -40,6 +40,18 @@ export const MEDIUM_COLOURS: Record<Medium, string> = {
   [Medium.Water]: "#4f9bd0",
   [Medium.Land]: "#bd8f50",
   [Medium.Air]: "#d5dde3",
+};
+
+export const CAUSES: Record<Cause, { name: string; colour: string }> = {
+  [Cause.Outcompeted]: { name: "Outcompeted for food", colour: "#d9a440" },
+  [Cause.ScarcePrey]: { name: "Prey became too rare", colour: "#dc6a55" },
+  [Cause.LittleLight]: { name: "Too little light or rain", colour: "#74b35f" },
+  [Cause.Cold]: { name: "Too cold", colour: "#5a8fe0" },
+  [Cause.Heat]: { name: "Too hot", colour: "#f2a07b" },
+  [Cause.Eaten]: { name: "Eaten by predators", colour: "#b07cc6" },
+  [Cause.Air]: { name: "The air changed", colour: "#5fc0b5" },
+  [Cause.Asteroid]: { name: "Asteroid impact", colour: "#ffffff" },
+  [Cause.Evolved]: { name: "Evolved into another species", colour: "#c3cf6b" },
 };
 
 export const BIOME_NAMES: Record<Biome, string> = {

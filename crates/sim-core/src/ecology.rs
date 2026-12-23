@@ -9,9 +9,10 @@
 //! cold world as in a warm one, but takes more biomass there.
 
 use crate::{
+    cause::{Cause, Prime, Primes, Strain},
     climate::{Air, CellClimate},
     grid::Grid,
-    math::{clamp, exp2, exp10, lerp, log10f, max, min, smoothstep},
+    math::{clamp, exp2, exp10, lerp, log10f, max, min, rough_log2, smoothstep},
     population::{
         Arrivals, Cell, Energy, Handle, Medium, Population, SLOTS, TraitScale, Traits, UNNAMED,
     },
@@ -66,6 +67,9 @@ const MUTANTS: f32 = 0.01;
 /// Chance per cell and step that colonists arrive from anywhere on the planet. They are so few that
 /// they are not taken off the population they come from.
 const RAFTING: f32 = 2e-4;
+
+/// Steps between looks at how populations are doing compared with their best.
+const LOOK_STEPS: u64 = 20;
 
 /// Everything a cell step reads besides the cells themselves.
 pub struct Context<'a> {
@@ -293,9 +297,17 @@ struct FoodWeb {
     served: [f32; FOODS],
     /// Loss to predators per unit of exposed activity.
     hunted: [f32; PREY],
+    /// Exposed activity.
+    stock: [f32; PREY],
 }
 
 impl FoodWeb {
+    const EMPTY: Self = Self {
+        served: [0.0; FOODS],
+        hunted: [0.0; PREY],
+        stock: [0.0; PREY],
+    };
+
     #[inline(always)]
     fn served(&self, r: &Rates) -> f32 {
         let (i, _) = r.classes();
@@ -312,6 +324,46 @@ impl FoodWeb {
     #[inline(always)]
     fn growth(&self, r: &Rates, energy: Energy) -> f32 {
         r.appetite * YIELD[energy as usize] * self.served(r) / (r.upkeep + self.hunted(r))
+    }
+}
+
+/// What holds a population back. Its own traits do too, but they hardly ever make things worse.
+fn strain(
+    p: &Population,
+    r: &Rates,
+    world: &Conditions,
+    climate: &CellClimate,
+    web: &FoodWeb,
+) -> Strain {
+    let (t, e, m) = (&p.traits, p.energy as usize, p.medium as usize);
+    // Keeps logarithms finite.
+    let halvings = |share: f32| -rough_log2(share + 1e-30);
+    let (food, _) = r.classes();
+    let hungry = halvings(web.served(r));
+    let (little_light, scarce_prey) = if food < RESOURCES {
+        (halvings(climate.supply[food / BINS]), 0.0)
+    } else {
+        // What predators would find if they were not in each other's way.
+        let found = |i: usize| {
+            let prey2 = web.stock[i] * web.stock[i];
+            prey2 / (prey2 + world.prey_half2[i] + 1e-20)
+        };
+        let i = food - RESOURCES;
+        (0.0, halvings(lerp(found(i), found(i + 1), r.food_split)))
+    };
+    let off = (climate.felt[m] - t.temp_optimum) / t.temp_tolerance;
+    let poisoned = 5.0 * max(world.oxidant - t.chem_tolerance, 0.0);
+    let breathless = 3.0 * max(t.log_mass - world.mass_cap[m][e], 0.0);
+    Strain {
+        parts: [
+            hungry - little_light - scarce_prey,
+            scarce_prey,
+            little_light,
+            off * off,
+            rough_log2(1.0 + web.hunted(r) / r.upkeep),
+            halvings(world.gain[e]) + poisoned * poisoned + breathless,
+        ],
+        too_warm: off > 0.0,
     }
 }
 
@@ -334,14 +386,23 @@ pub struct Naming {
     pub new_way_of_life: bool,
 }
 
+/// What the world has to know about its cells' species after a step.
+#[derive(Default)]
+pub struct Changes {
+    pub namings: Vec<Naming>,
+    /// Populations that died out.
+    pub losses: Vec<(Handle, Cause)>,
+}
+
 /// `slot_of` maps every living species' handle to 0; it is scratch space and is left as found.
 pub fn step_cell(
     ctx: &Context,
     index: usize,
     old: &[Cell],
     out: &mut Cell,
+    primes: &mut Primes,
     slot_of: &mut [u8],
-    namings: &mut Vec<Naming>,
+    changes: &mut Changes,
 ) -> Flows {
     let world = &ctx.conditions;
     let climate = &ctx.climate[index];
@@ -406,22 +467,27 @@ pub fn step_cell(
     }
     let supply: [f32; RESOURCES] =
         std::array::from_fn(|i| climate.supply[i / BINS] * world.spectrum[i]);
-    let mut web = FoodWeb {
-        served: [0.0; FOODS],
-        hunted: [0.0; PREY],
-    };
+    let mut web = FoodWeb::EMPTY;
     let flows = balance(world, &supply, &mut out.slots[..n], &rate_of[..n], &mut web);
+    let strain = |p: &Population, r: &Rates| strain(p, r, world, climate, &web);
 
     // A small population lasts as long as it grows, unless too few individuals are left.
     let too_few = world.min_flow * TOO_FEW;
+    let look = ctx.step.is_multiple_of(LOOK_STEPS);
     let mut i = 0;
     while i < out.len() {
         let flow = rate_of[i].flow(out.slots[i].biomass);
         let shrinks = || web.growth(&rate_of[i], out.slots[i].energy) <= 1.0;
         if flow < too_few || (flow < world.min_flow && shrinks()) {
+            let cause = primes[i].cause(&strain(&out.slots[i], &rate_of[i]));
+            changes.losses.extend(cause.map(|c| (out.species[i], c)));
             rate_of[i] = rate_of[out.len() - 1];
+            primes[i] = primes[out.len() - 1];
             out.remove(i);
         } else {
+            if look {
+                primes[i].look(flow, || strain(&out.slots[i], &rate_of[i]));
+            }
             i += 1;
         }
     }
@@ -434,11 +500,20 @@ pub fn step_cell(
         // Exactly what the neighbour sent this step. What no cell takes in dies on the way.
         settler.biomass = from.emigrants[slot];
         let r = rate(&settler);
-        if r.flow(settler.biomass) >= too_few
+        let flow = r.flow(settler.biomass);
+        if flow >= too_few
             && web.growth(&r, settler.energy) > 1.0
             && out.find(from.species[slot]).is_none()
         {
-            settle(out, &mut rate_of, from.species[slot], settler, r);
+            let evicted = make_room(out, &mut rate_of, primes, flow);
+            changes
+                .losses
+                .extend(evicted.map(|species| (species, Cause::Outcompeted)));
+            if out.len() < SLOTS {
+                let at = out.push(from.species[slot], settler);
+                rate_of[at] = r;
+                primes[at] = Prime::new(flow, &strain(&settler, &r));
+            }
         }
     }
 
@@ -450,8 +525,9 @@ pub fn step_cell(
         &web,
         media,
         &mut rng,
-        namings,
+        &mut changes.namings,
         rate,
+        |slot, p, r| primes[slot] = Prime::new(r.flow(p.biomass), &strain(p, r)),
     );
 
     for i in 0..out.len() {
@@ -460,30 +536,32 @@ pub fn step_cell(
     flows
 }
 
-/// Puts a population into a free slot, or into that of the weakest one if it is stronger.
-fn settle(
+/// Removes the weakest population of a full cell, and returns its species, if it uses less energy
+/// than a newcomer would.
+fn make_room(
     out: &mut Cell,
     rate_of: &mut [Rates; SLOTS],
-    species: Handle,
-    population: Population,
-    rates: Rates,
-) {
-    if out.len() == SLOTS {
-        let flow = |i: usize| rate_of[i].flow(out.slots[i].biomass);
-        let mut weakest = 0;
-        for i in 1..SLOTS {
-            if flow(i) < flow(weakest) {
-                weakest = i;
-            }
-        }
-        if flow(weakest) >= rates.flow(population.biomass) {
-            return;
-        }
-        rate_of[weakest] = rate_of[SLOTS - 1];
-        out.remove(weakest);
+    primes: &mut Primes,
+    newcomer: f32,
+) -> Option<Handle> {
+    if out.len() < SLOTS {
+        return None;
     }
-    let slot = out.push(species, population);
-    rate_of[slot] = rates;
+    let flow = |i: usize| rate_of[i].flow(out.slots[i].biomass);
+    let mut weakest = 0;
+    for i in 1..SLOTS {
+        if flow(i) < flow(weakest) {
+            weakest = i;
+        }
+    }
+    if flow(weakest) >= newcomer {
+        return None;
+    }
+    let species = out.species[weakest];
+    rate_of[weakest] = rate_of[SLOTS - 1];
+    primes[weakest] = primes[SLOTS - 1];
+    out.remove(weakest);
+    Some(species)
 }
 
 /// Moves the populations towards the level at which every one gains what it loses, and fills in
@@ -541,6 +619,7 @@ fn balance(
             hunted[i] = web.hunted(r);
         }
         if iteration == ITERATIONS - 1 {
+            web.stock = stock;
             for (i, p) in populations.iter().enumerate() {
                 let eaten = appetite[i] * activity[i] * served[i];
                 flows.lost += upkeep[i] * activity[i];
@@ -577,6 +656,7 @@ fn mutate(
     rng: &mut Rng,
     namings: &mut Vec<Naming>,
     rate: impl Fn(&Population) -> Rates,
+    mut note_founder: impl FnMut(usize, &Population, &Rates),
 ) {
     // Generation time grows as M^1/4 / pace; its fourth root compresses the range.
     let mut means = [0.0f32; SLOTS];
@@ -614,6 +694,7 @@ fn mutate(
                 mutant.biomass *= FOUNDER_SHARE;
                 out.slots[parent].biomass -= mutant.biomass;
                 let slot = out.push(UNNAMED, mutant);
+                note_founder(slot, &mutant, &r);
                 namings.push(Naming {
                     cell: index as u32,
                     slot: slot as u8,
@@ -730,10 +811,7 @@ mod tests {
     #[test]
     fn food_web_settles_and_every_flow_adds_up() {
         let (world, mut populations, rates, supply) = small_web();
-        let mut web = FoodWeb {
-            served: [0.0; FOODS],
-            hunted: [0.0; PREY],
-        };
+        let mut web = FoodWeb::EMPTY;
         let mut flows = Flows::default();
         for _ in 0..200 {
             flows = balance(&world, &supply, &mut populations, &rates, &mut web);
@@ -762,10 +840,7 @@ mod tests {
     fn slow_worlds_hold_more_biomass_for_the_same_food() {
         let (world, mut fast, mut rates, supply) = small_web();
         let mut slow = fast.clone();
-        let mut web = FoodWeb {
-            served: [0.0; FOODS],
-            hunted: [0.0; PREY],
-        };
+        let mut web = FoodWeb::EMPTY;
         for _ in 0..200 {
             balance(&world, &supply, &mut fast, &rates, &mut web);
         }
@@ -776,5 +851,78 @@ mod tests {
         for (fast, slow) in fast.iter().zip(&slow) {
             assert!((slow.biomass / fast.biomass / 100.0 - 1.0).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn a_population_dies_of_what_got_worse() {
+        let (world, mut populations, rates_of, supply) = small_web();
+        for _ in 0..200 {
+            let mut web = FoodWeb::EMPTY;
+            balance(&world, &supply, &mut populations, &rates_of, &mut web);
+        }
+        let climate = CellClimate {
+            felt: [288.0; Medium::COUNT],
+            pace: [0.5; Medium::COUNT],
+            supply: [1.0; 3],
+            ..Default::default()
+        };
+        let strain_on =
+            |i: usize, world: &Conditions, climate: &CellClimate, populations: &[Population]| {
+                let mut populations = populations.to_vec();
+                let rates: Vec<Rates> = populations
+                    .iter()
+                    .map(|p| rates(p, world, climate, false))
+                    .collect();
+                let supply = std::array::from_fn(|i| climate.supply[i / BINS] * world.spectrum[i]);
+                let mut web = FoodWeb::EMPTY;
+                balance(world, &supply, &mut populations, &rates, &mut web);
+                strain(&populations[i], &rates[i], world, climate, &web)
+            };
+        let [producer, predator] =
+            [0, 2].map(|i| Prime::new(1.0, &strain_on(i, &world, &climate, &populations)));
+
+        for (kelvin, cause) in [(265.0, Cause::Cold), (311.0, Cause::Heat)] {
+            let climate = CellClimate {
+                felt: [kelvin; Medium::COUNT],
+                ..climate
+            };
+            let now = strain_on(0, &world, &climate, &populations);
+            assert_eq!(producer.cause(&now), Some(cause));
+        }
+
+        let dim = CellClimate {
+            supply: [0.1; 3],
+            ..climate
+        };
+        let now = strain_on(0, &world, &dim, &populations);
+        assert_eq!(producer.cause(&now), Some(Cause::LittleLight));
+
+        let stale = Conditions::new(
+            &Preset::find("earth").unwrap(),
+            &Air {
+                oxidant: 0.21,
+                carbon: 1e-6,
+                reduced: 0.0,
+            },
+        );
+        let now = strain_on(0, &stale, &climate, &populations);
+        assert_eq!(producer.cause(&now), Some(Cause::Air));
+
+        let mut rivals = populations.clone();
+        rivals.push(populations[0]);
+        rivals[3].biomass *= 20.0;
+        let now = strain_on(0, &world, &climate, &rivals);
+        assert_eq!(producer.cause(&now), Some(Cause::Outcompeted));
+
+        let mut hunters = populations.clone();
+        hunters[2].biomass *= 50.0;
+        let now = strain_on(0, &world, &climate, &hunters);
+        assert_eq!(producer.cause(&now), Some(Cause::Eaten));
+
+        let mut barren = populations.clone();
+        barren[0].biomass *= 1e-3;
+        barren[1].biomass *= 1e-3;
+        let now = strain_on(2, &world, &climate, &barren);
+        assert_eq!(predator.cause(&now), Some(Cause::ScarcePrey));
     }
 }

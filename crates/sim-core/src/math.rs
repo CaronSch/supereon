@@ -52,6 +52,15 @@ pub fn exp10(x: f32) -> f32 {
     exp2(x * LOG2_10)
 }
 
+/// log2 of a positive number, within 0.01.
+#[inline(always)]
+pub fn rough_log2(x: f32) -> f32 {
+    let bits = x.to_bits();
+    let whole = (bits >> 23) as f32 - 127.0;
+    let part = (bits & 0x7f_ffff) as f32 * (1.0 / 8_388_608.0);
+    whole + part + 0.3466 * part * (1.0 - part)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,6 +71,14 @@ mod tests {
             let x = i as f32 * 0.1003;
             let exact = pow(2.0, x as f64);
             assert!(((exp2(x) as f64 - exact) / exact).abs() < 1e-6, "2^{x}");
+        }
+    }
+
+    #[test]
+    fn rough_log2_is_close_to_the_inverse() {
+        for i in -1000..1000 {
+            let x = i as f32 * 0.1003;
+            assert!((rough_log2(exp2(x)) - x).abs() < 0.01, "{x}");
         }
     }
 }

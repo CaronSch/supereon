@@ -3,8 +3,9 @@
 use rayon::prelude::*;
 
 use crate::{
+    cause::{Cause, Prime, Primes},
     climate::{Air, CLIMATE_YEARS, Climate, silicate_weathering},
-    ecology::{Conditions, Context, Flows, Naming, SINGLE_CELL, STEP_YEARS, step_cell},
+    ecology::{Changes, Conditions, Context, Flows, Naming, SINGLE_CELL, STEP_YEARS, step_cell},
     events::{Action, Event, EventKind, LoggedAction, OBSERVE_YEARS, Observers},
     grid::Grid,
     math::{exp2, max, min},
@@ -39,6 +40,7 @@ pub struct World {
     pub(crate) climate: Climate,
     pub(crate) air: Air,
     pub(crate) cells: Vec<Cell>,
+    pub(crate) primes: Vec<Primes>,
     pub(crate) species: SpeciesTable,
     pub(crate) events: Vec<Event>,
     pub(crate) transitions: Vec<String>,
@@ -63,6 +65,7 @@ pub(crate) struct Parts {
     pub bands: Vec<f64>,
     pub air: Air,
     pub cells: Vec<Cell>,
+    pub primes: Vec<Primes>,
     pub species: SpeciesTable,
     pub events: Vec<Event>,
     pub transitions: Vec<String>,
@@ -89,6 +92,7 @@ impl World {
                 bands: Climate::initial_bands(&preset, &air),
                 air,
                 cells: vec![Cell::default(); grid.len()],
+                primes: vec![[Prime::default(); SLOTS]; grid.len()],
                 species: SpeciesTable::new(),
                 events: vec![],
                 transitions: vec![],
@@ -127,6 +131,7 @@ impl World {
             next_cells: vec![Cell::default(); grid.len()],
             flows: vec![Flows::default(); grid.len()],
             cells: parts.cells,
+            primes: parts.primes,
             species: parts.species,
             events: parts.events,
             transitions: parts.transitions,
@@ -241,33 +246,41 @@ impl World {
             rarity: 10_242.0 / self.cells.len() as f64,
         };
         let old = &self.cells;
-        let namings: Vec<Vec<Naming>> = self
+        let changes: Vec<Changes> = self
             .next_cells
             .par_chunks_mut(CHUNK)
             .zip(self.flows.par_chunks_mut(CHUNK))
+            .zip(self.primes.par_chunks_mut(CHUNK))
             .enumerate()
             // Small tasks, so that no step waits for a slow core to finish a big one.
             .with_max_len(1)
             .map_init(
                 || vec![0; context.origins.len()],
-                |slot_of, (chunk, (cells, flows))| {
-                    let mut namings = vec![];
-                    for (i, (cell, flow)) in cells.iter_mut().zip(flows).enumerate() {
+                |slot_of, (chunk, ((cells, flows), primes))| {
+                    let mut changes = Changes::default();
+                    for (i, ((cell, flow), primes)) in
+                        cells.iter_mut().zip(flows).zip(primes).enumerate()
+                    {
                         let index = chunk * CHUNK + i;
-                        *flow = step_cell(&context, index, old, cell, slot_of, &mut namings);
+                        *flow =
+                            step_cell(&context, index, old, cell, primes, slot_of, &mut changes);
                     }
-                    namings
+                    changes
                 },
             )
             .collect();
         std::mem::swap(&mut self.cells, &mut self.next_cells);
         self.step += 1;
 
-        for naming in namings.iter().flatten() {
+        for &(species, cause) in changes.iter().flat_map(|c| &c.losses) {
+            self.species.declines[species as usize].lose(cause);
+        }
+        for naming in changes.iter().flat_map(|c| &c.namings) {
             self.name_species(naming);
         }
-        for naming in namings.iter().flatten() {
-            self.cells[naming.cell as usize].remove_empty();
+        for naming in changes.iter().flat_map(|c| &c.namings) {
+            let cell = naming.cell as usize;
+            self.cells[cell].remove_empty(&mut self.primes[cell]);
         }
         self.exchange_gases();
         if self.year().is_multiple_of(CLIMATE_YEARS) {
@@ -312,6 +325,9 @@ impl World {
             }
             handle
         });
+        if !naming.new_way_of_life && name.is_some() {
+            self.species.declines[naming.parent as usize].lose(Cause::Evolved);
+        }
         let cell = &mut self.cells[cell];
         match name.map(|handle| (handle, cell.find(handle))) {
             Some((handle, None)) => cell.species[slot] = handle,
@@ -530,6 +546,9 @@ impl World {
                     cell.emigrants[slot] = cell.slots[slot].emigrants();
                     slot += 1;
                 } else {
+                    let species = cell.species[slot] as usize;
+                    self.species.declines[species].lose(Cause::Asteroid);
+                    self.primes[c][slot] = self.primes[c][cell.len() - 1];
                     cell.remove(slot);
                 }
             }

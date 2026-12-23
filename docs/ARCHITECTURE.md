@@ -77,6 +77,8 @@ One step runs in this order: logged actions, climate (every 10 steps), then for 
 
 The food web works in *activity*, biomass times the local pace of life, so that warmth changes how fast things happen and how much biomass there is, but not who eats whom.
 
+Every extinct species has a `cause` (`cause.rs`), and `Metrics::extinctions` counts all of them, including the short-lived ones that the tree forgets. Each population remembers how strained it was at its best; when it dies out in a cell, the cause is whatever has become worse the most since. A species' cause is the one behind most of the range that it lost and never regained, with older losses fading. Counting every local loss instead would blame whatever happens at the edges of ranges, where populations come and go all the time. Causes are saved in snapshots, so a rewind repeats them, but they never influence the world and are not part of the state hash.
+
 All JSON uses camelCase and matches `web/src/sim/protocol.ts`.
 
 Snapshots are a JSON header plus named little-endian arrays. Every header field has `#[serde(default)]`, and an array missing from an old snapshot takes its default, so new state must have a sensible default. Never rename a saved field or array.

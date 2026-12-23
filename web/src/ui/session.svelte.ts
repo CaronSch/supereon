@@ -1,7 +1,9 @@
 import type { Overlay, PlanetView, ZoomLevel } from "../render/types";
-import type { CellDetail, Frame, Metrics, NewWorldOptions, SimClient, SimEvent, SimStatus, SpeciesRecord, WorldInfo } from "../sim/protocol";
+import { Cause, type CellDetail, type Frame, type Metrics, type NewWorldOptions, type SimClient, type SimEvent, type SimStatus, type SpeciesRecord, type WorldInfo } from "../sim/protocol";
 import type { YearRange } from "./canvas";
+import { years } from "./format";
 import { History, type Sample } from "./history";
+import { CAUSES } from "./labels";
 import { NameBook } from "./names";
 
 export const REGION_SPEED_LIMIT = 10_000;
@@ -11,6 +13,8 @@ const STORAGE_KEY = "supereon.session";
 const PANEL_INTERVAL_MS = 200;
 const SPECIES_INTERVAL_MS = 2000;
 const TOAST_MS = 9000;
+/** Eruptions and impacts disturb the climate and the food web for about this long. */
+const AFTERMATH_YEARS = 100_000;
 
 interface Saved {
   speed: number;
@@ -190,6 +194,17 @@ export class Session {
 
   nameOf(species: number): string {
     return this.#names.name(species, this.species);
+  }
+
+  /** Why a species died out, such as "Too cold, 20 kyr after an eruption"; null if that is not known. */
+  fateOf({ cause, diedYear }: SpeciesRecord): string | null {
+    if (cause === null || diedYear === null) return null;
+    const { name } = CAUSES[cause];
+    const disaster = this.events.findLast(
+      ({ kind, year }) => (kind === "eruption" || kind === "impact") && year <= diedYear && diedYear - year <= AFTERMATH_YEARS,
+    );
+    if (!disaster || cause === Cause.Asteroid) return name;
+    return `${name}, ${years(diedYear - disaster.year)} after an ${disaster.kind}`;
   }
 
   async loadSpecies(): Promise<void> {

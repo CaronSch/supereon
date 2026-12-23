@@ -23,6 +23,7 @@
     for (const other of session.species.values()) if (other.parent === record.id) children++;
     return children;
   });
+  const fate = $derived(session.fateOf(record));
   const lifetime = $derived((record.diedYear ?? session.metrics?.year ?? record.bornYear) - record.bornYear);
 </script>
 
@@ -40,6 +41,7 @@
       <p class="muted">
         {#if record.diedYear === null}Alive, {years(lifetime)} old{:else}Died out at {years(record.diedYear)} after {years(lifetime)}{/if}
       </p>
+      {#if fate}<p>{fate}</p>{/if}
     </div>
     <button class="close" aria-label="Stop watching" onclick={() => session.watch(null)}>×</button>
   </div>

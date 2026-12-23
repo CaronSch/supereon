@@ -1,6 +1,6 @@
 //! The guarantees that rewind and the gates rely on.
 
-use sim_core::{Action, Preset, SnapshotError, World};
+use sim_core::{Action, Cause, Preset, SnapshotError, World};
 
 fn earth(seed: u64) -> World {
     World::new(Preset::find("earth").unwrap(), seed, 2)
@@ -8,6 +8,12 @@ fn earth(seed: u64) -> World {
 
 fn run(world: &mut World, steps: usize) {
     (0..steps).for_each(|_| world.step());
+}
+
+/// Every species on record and why it died out.
+fn fates(world: &World) -> Vec<(u32, Option<Cause>)> {
+    let tree = world.species_tree();
+    tree.iter().map(|s| (s.id, s.cause)).collect()
 }
 
 #[test]
@@ -20,7 +26,7 @@ fn result_does_not_depend_on_the_thread_count() {
         pool.install(|| {
             let mut world = earth(7);
             run(&mut world, 1500);
-            world.state_hash()
+            (world.state_hash(), world.metrics().extinctions)
         })
     };
     assert_eq!(hash(1), hash(8));
@@ -44,7 +50,10 @@ fn a_loaded_snapshot_continues_exactly_like_the_original() {
     run(&mut loaded, 1500);
     assert_eq!(loaded.state_hash(), original.state_hash());
     assert_eq!(loaded.events().len(), original.events().len());
-    assert_eq!(loaded.species_tree().len(), original.species_tree().len());
+    assert_eq!(fates(&loaded), fates(&original));
+    let extinctions = original.metrics().extinctions;
+    assert_eq!(loaded.metrics().extinctions, extinctions);
+    assert!(extinctions.iter().sum::<u32>() > 0);
 }
 
 #[test]
@@ -63,6 +72,7 @@ fn replaying_the_action_log_repeats_history() {
     replayed.replay_actions(original.actions());
     run(&mut replayed, 400);
     assert_eq!(replayed.state_hash(), original.state_hash());
+    assert_eq!(fates(&replayed), fates(&original));
 
     let mut quiet = World::from_snapshot(&snapshot).unwrap();
     run(&mut quiet, 400);
@@ -105,6 +115,10 @@ fn snapshots_from_builds_with_fewer_fields_load() {
     let header = std::str::from_utf8(&bytes[12..12 + length]).unwrap();
     let old = header
         .replace("\"dimming\"", "\"dimness\"")
+        .replace("\"declines\"", "\"declined\"")
+        .replace("\"extinctions\"", "\"extinctionz\"")
+        .replace("\"cause\"", "\"cough\"")
+        .replace("[\"primeFlow\"", "[\"primeFlux\"")
         .replace("[\"hue\"", "[\"hux\"");
     assert_ne!(old, header);
     let old = [&bytes[..12], old.as_bytes(), &bytes[12 + length..]].concat();

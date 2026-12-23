@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    cause::{Cause, Decline, Prime, padded},
     climate::Air,
     events::{Event, LoggedAction, Observers},
     grid::Grid,
@@ -20,6 +21,8 @@ use crate::{
 };
 
 const MAGIC: &[u8; 8] = b"EONSNAP1";
+/// The two words of each population's [`Prime`].
+const PRIME_ARRAYS: [&str; 2] = ["primeFlow", "primeStrain"];
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -34,6 +37,9 @@ struct Header {
     living: Vec<Option<SpeciesRecord>>,
     extinct: Vec<SpeciesRecord>,
     next_id: u32,
+    declines: Vec<Decline>,
+    #[serde(deserialize_with = "padded")]
+    extinctions: [u32; Cause::COUNT],
     events: Vec<Event>,
     transitions: Vec<String>,
     actions: Vec<LoggedAction>,
@@ -70,7 +76,7 @@ impl World {
         let count: usize = self.cells.iter().map(Cell::len).sum();
         let mut arrays: Vec<(String, u32)> = vec![];
         let mut data: Vec<u8> =
-            Vec::with_capacity(4 * (self.cells.len() * 4 + count * (TRAITS + 3)));
+            Vec::with_capacity(4 * (self.cells.len() * 4 + count * (TRAITS + 5)));
         let mut array = |name: &str, words: &mut dyn Iterator<Item = u32>| {
             let start = data.len();
             data.extend(words.flat_map(u32::to_le_bytes));
@@ -101,6 +107,14 @@ impl World {
                 &mut populations().map(|(_, p)| p.traits.as_array()[i].to_bits()),
             );
         }
+        for (i, name) in PRIME_ARRAYS.into_iter().enumerate() {
+            let primes = self
+                .cells
+                .iter()
+                .zip(&self.primes)
+                .flat_map(|(c, primes)| &primes[..c.len()]);
+            array(name, &mut primes.map(|prime| prime.to_words()[i]));
+        }
         let header = Header {
             preset: self.preset.clone(),
             seed: self.seed,
@@ -112,6 +126,8 @@ impl World {
             living: self.species.living.clone(),
             extinct: self.species.extinct.clone(),
             next_id: self.species.next_id,
+            declines: self.species.declines.clone(),
+            extinctions: self.species.extinctions,
             events: self.events.clone(),
             transitions: self.transitions.clone(),
             actions: self.actions.clone(),
@@ -202,9 +218,12 @@ impl World {
         for (name, default) in Traits::names().into_iter().zip(defaults) {
             traits.push(floats(name, count, default)?);
         }
+        let [prime_flow, prime_strain] = PRIME_ARRAYS.map(|name| words(name, count, 0));
+        let (prime_flow, prime_strain) = (prime_flow?, prime_strain?);
         let mut cells = vec![Cell::default(); grid.len()];
+        let mut primes = vec![[Prime::default(); SLOTS]; grid.len()];
         let mut i = 0;
-        for (cell, &n) in cells.iter_mut().zip(&lengths) {
+        for ((cell, primes), &n) in cells.iter_mut().zip(&mut primes).zip(&lengths) {
             for _ in 0..n {
                 let population = Population {
                     traits: Traits::from_array(std::array::from_fn(|t| traits[t][i])),
@@ -212,10 +231,13 @@ impl World {
                     energy: Energy::ALL[(way_of_life[i] & 0xff) as usize % Energy::COUNT],
                     medium: Medium::ALL[(way_of_life[i] >> 8 & 0xff) as usize % Medium::COUNT],
                 };
-                cell.push(species[i] as u16, population);
+                let slot = cell.push(species[i] as u16, population);
+                primes[slot] = Prime::from_words([prime_flow[i], prime_strain[i]]);
                 i += 1;
             }
         }
+        let mut declines = header.declines;
+        declines.resize(header.living.len(), Decline::default());
         let origins = header
             .living
             .iter()
@@ -229,10 +251,13 @@ impl World {
             bands: header.bands,
             air: header.air,
             cells,
+            primes,
             species: SpeciesTable {
                 living: header.living,
                 extinct: header.extinct,
                 next_id: header.next_id,
+                declines,
+                extinctions: header.extinctions,
                 origins,
             },
             events: header.events,

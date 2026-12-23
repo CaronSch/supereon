@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_repr::{Deserialize_repr, Serialize_repr};
 
 use crate::{
+    cause::Primes,
     math::{clamp, exp10},
     preset::Preset,
     rng::Rng,
@@ -304,9 +305,10 @@ impl Cell {
     }
 
     /// Removes populations without biomass.
-    pub fn remove_empty(&mut self) {
+    pub fn remove_empty(&mut self, primes: &mut Primes) {
         for slot in (0..self.len()).rev() {
             if self.slots[slot].biomass <= 0.0 {
+                primes[slot] = primes[self.len() - 1];
                 self.remove(slot);
             }
         }
